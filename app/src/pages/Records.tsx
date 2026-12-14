@@ -39,6 +39,13 @@ const auditRow = (a: AuditEntry, names: Record<string, string>): { what: string;
     login_paused: 'sign-in paused after 5 wrong passwords',
   };
   if (SIGN_IN[a.action]) return { what: `${SIGN_IN[a.action]}${onDisplay ? ' on the greenhouse display' : ''}`, detail: '', warn: a.action === 'login_paused' };
+  // Cloud server changes (main and backup server, 14 Dec 2026): the address is the detail.
+  const CLOUD: Record<string, string> = {
+    cloud_configured: 'cloud server set', cloud_backup_configured: 'backup cloud server set',
+    cloud_kept_as_backup: 'cloud server kept as the backup', cloud_backup_removed: 'backup cloud server removed',
+    cloud_resend: 'whole history sent again to a cloud server',
+  };
+  if (CLOUD[a.action]) return { what: CLOUD[a.action], detail: (a.detail as { url?: string } | null)?.url ?? '', warn: false };
   return { what: a.action.replace(/_/g, ' '), detail: a.target, warn: false };
 };
 const stamp = () => new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');

@@ -78,7 +78,7 @@ def test_status_shows_progress_while_a_pass_is_still_running(tmp_path, monkeypat
     st = cloudmod.read_status(pi.db)
     assert st["last_ok_at"] is not None                     # earlier requests were recorded
     assert "timed out" in st["last_error"]
-    assert pi.db.kv_get("sync:sensor_readings") is not None   # and the watermark kept them
+    assert pi.db.kv_get(syncmod.sent_key("cloud", "sensor_readings"))   # and the watermark kept them
 
 
 def test_cloud_knows_whether_the_greenhouse_controller_is_running(tmp_path, monkeypatch):

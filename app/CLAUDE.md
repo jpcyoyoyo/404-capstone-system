@@ -9,7 +9,8 @@ shared data contract.
 
 ```
 ConnectionProvider   which backend: live (controller addresses tried in order, then cloud) or demo;
-                     a blank cloud address means DEFAULT_CLOUD_URL (the Railway demo server)
+                     a blank cloud address means DEFAULT_CLOUD_URL (the Railway demo server);
+                     if the cloud address does not answer, BACKUP_CLOUD_URL (contexts/cloudAddress.ts)
   AuthProvider       live: POST /auth/login → access + refresh tokens + MQTT info; demo: local session
     GreenhouseProvider → LiveProvider (REST + MQTT over WebSocket, 5 s polling fallback, cached snapshot offline)
                        → DemoProvider (simulation/demoEngine.ts; every command acked SIMULATED)

@@ -143,8 +143,9 @@ NetworkManager keyfiles (0600) and never logged.
 * **Railway** (hosted, no server to manage): follow `deploy/cloud/RAILWAY.md`. `railway.json` at
   the root builds `controller/Dockerfile`; Railway's MySQL service and HTTPS address replace the
   MySQL container and Caddy. Variables: `deploy/cloud/railway.env.example`.
-* **A VPS with Docker:** `cd deploy/cloud`, copy `cloud.env.example` to `cloud.env`, fill it in,
-  then `docker compose up -d --build`.
+* **A VPS with Docker** (Hostinger KVM 1, step by step in `deploy/cloud/HOSTINGER.md`):
+  `cd deploy/cloud`, copy `cloud.env.example` to `cloud.env`, fill it in, then
+  `docker compose up -d --build`.
 
 The image builds the web app itself, so `app/dist` does not have to exist first. Set the same
 `GH_JWT_SECRET` as the Pi and a long random `GH_SYNC_TOKEN`, then connect the Pi in any of three ways:
@@ -159,6 +160,15 @@ Until a server is set the controller raises `CLOUD_NOT_CONFIGURED`; when nothing
 for 30 minutes it raises `CLOUD_UNREACHABLE` (data stays on the Pi and uploads resume by
 themselves). `sudo ghctl cloud status` shows the last upload. The app falls back to the cloud
 address when the Pi is not reachable; controls stay disabled there while `remote_commands` is false.
+
+**A backup server** (14 Dec 2026: Railway kept when the main server moves to Hostinger) gets the
+same data in the same pass, also while the main server is down, and never raises an alert:
+`sudo ghctl cloud keep-as-backup` moves the main server (with its token) to the backup place, then
+`sudo ghctl cloud setup https://<new server>` sets the new main one; `setup --backup`,
+`test --backup` and `remove-backup` manage it directly. Each server has its own upload marks
+(`cloud:sent:<host>:<table>`), so a new server gets the whole history; `sudo ghctl cloud resend
+[--backup]` sends it all again after a server's database was emptied. The app tries the saved cloud
+address, then `BACKUP_CLOUD_URL` (`app/src/contexts/cloudAddress.ts`).
 
 **Remote monitoring in a browser.** The cloud server also serves the app at its own address
 (`https://<server>/`), so anyone with an account can monitor the greenhouse from a computer: sign

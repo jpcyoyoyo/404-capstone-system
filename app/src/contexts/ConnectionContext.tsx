@@ -10,6 +10,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { Capacitor } from '@capacitor/core';
 import { normaliseBase, probe } from '../api/client';
 import type { Link } from '../providers/types';
+import { cloudCandidates } from './cloudAddress';
 
 export type DataMode = 'live' | 'demo';
 
@@ -39,7 +40,8 @@ const STORAGE_KEY = 'sg-connection';
 /**
  * The cloud replica the app falls back to when no controller answers (the Railway demo server,
  * deploy/cloud/RAILWAY.md). Used whenever the saved cloud address is blank, so an installed app
- * picks it up without re-entering it. Set to '' once the Railway services are deleted.
+ * picks it up without re-entering it. Change it to the Hostinger address once that server is up
+ * (deploy/cloud/HOSTINGER.md).
  */
 export const DEFAULT_CLOUD_URL = 'https://404-capstone-system-production.up.railway.app';
 
@@ -101,8 +103,7 @@ export const ConnectionProvider: React.FC<{ children: ReactNode }> = ({ children
         if (i >= 0) { setActiveBase(bases[i]); setLink('local'); return { link: 'local', base: bases[i] }; }
         const c = results.findIndex(r => r.ok && r.role === 'cloud');
         if (c >= 0) { setActiveBase(bases[c]); setLink('remote'); return { link: 'remote', base: bases[c] }; }
-        if (settings.cloudUrl) {
-          const cb = normaliseBase(settings.cloudUrl);
+        for (const cb of cloudCandidates(settings.cloudUrl)) {   // the saved cloud server, then the backup
           const r = await probe(cb, 5000);
           if (r.ok) { setActiveBase(cb); setLink('remote'); return { link: 'remote', base: cb }; }
         }

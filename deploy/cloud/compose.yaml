@@ -1,5 +1,5 @@
-# Cloud replica on the VPS (₱549/month plan): read-mostly copy of the greenhouse data for
-# viewing away from the greenhouse network. The Pi pushes to /sync/ingest; nobody commands
+# Cloud replica on a VPS (Hostinger KVM 1, see HOSTINGER.md): read-mostly copy of the greenhouse
+# data for viewing away from the greenhouse network. The Pi pushes to /sync/ingest; nobody commands
 # hardware from here while capability remote_commands is false.
 #
 #   cp cloud.env.example cloud.env   # fill in; GH_JWT_SECRET must equal the Pi's

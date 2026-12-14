@@ -963,7 +963,7 @@ def create_app(settings: Settings, reg: Registry, db: Database, bus: Bus, networ
         if not test["ok"] and not body.force:
             return JSONResponse({"detail": "the connection test failed — nothing was saved", "test": test}, status_code=422)
         try:
-            cloudmod.save_config(db, url, body.token)
+            cloudmod.save_config(db, url, body.token, settings)
         except ValueError as e:
             raise HTTPException(422, str(e))
         audit(user["email"], "cloud_configured", "cloud", {"url": url, "tested": test["ok"]})

@@ -31,6 +31,11 @@ from .timeutil import iso, parse_iso, utcnow
 URL_KEY = "cloud:url"
 TOKEN_KEY = "cloud:token"
 STATUS_KEY = "cloud:status"
+# A second server that gets the same data (Railway kept as a backup after the move to Hostinger).
+# It never raises alerts: the main server is the one that is required.
+BACKUP_URL_KEY = "cloud:backup_url"
+BACKUP_TOKEN_KEY = "cloud:backup_token"
+BACKUP_STATUS_KEY = "cloud:backup_status"
 PREFIX = "cloud:"
 # The control service's heartbeat, copied into the database every cycle so it travels to the cloud
 # with the other settings (it must not start with PREFIX, which stays on the Pi). The cloud has no
@@ -69,11 +74,20 @@ def get_config(db: Database, settings: Settings) -> CloudConfig:
     return CloudConfig(None, None, None)
 
 
-def save_config(db: Database, url: str, token: str) -> CloudConfig:
+def _settle_old_marks(db: Database, url: str | None) -> None:
+    """Upload marks from before 14 Dec 2026 counted for whichever server was set; before that server
+    is replaced or moved, they are given to it, so a new server starts from the beginning."""
+    if url:
+        from .services.sync import adopt_legacy_marks
+        adopt_legacy_marks(db, server_id(url))
+
+
+def save_config(db: Database, url: str, token: str, settings: Settings | None = None) -> CloudConfig:
     u = normalise_url(url)
     t = (token or "").strip()
     if len(t) < 16:
         raise ValueError("the sync token is at least 16 characters (copy GH_SYNC_TOKEN from the server's cloud.env)")
+    _settle_old_marks(db, get_config(db, settings).url if settings is not None else db.kv_get(URL_KEY))
     db.kv_set(URL_KEY, u)
     db.kv_set(TOKEN_KEY, t)
     db.kv_set(STATUS_KEY, "{}")      # the old server's history no longer applies
@@ -86,31 +100,79 @@ def clear_config(db: Database) -> None:
     db.kv_set(STATUS_KEY, "{}")
 
 
+def server_id(url: str) -> str:
+    """The part of an address that names the server (host and port), for the per-server upload marks."""
+    u = (url or "").strip().lower().rstrip("/")
+    u = u.split("://", 1)[-1]
+    return u.split("/", 1)[0]
+
+
+# ── backup server ────────────────────────────────────────────────────────
+def get_backup_config(db: Database, settings: Settings) -> CloudConfig:
+    url, token = db.kv_get(BACKUP_URL_KEY), db.kv_get(BACKUP_TOKEN_KEY)
+    if url and token:
+        return CloudConfig(url, token, "app")
+    if settings.cloud_backup_url and settings.sync_token_backup:
+        return CloudConfig(settings.cloud_backup_url.rstrip("/"), settings.sync_token_backup, "env")
+    return CloudConfig(None, None, None)
+
+
+def save_backup_config(db: Database, url: str, token: str) -> CloudConfig:
+    u = normalise_url(url)
+    t = (token or "").strip()
+    if len(t) < 16:
+        raise ValueError("the sync token is at least 16 characters (GH_SYNC_TOKEN in that server's settings)")
+    db.kv_set(BACKUP_URL_KEY, u)
+    db.kv_set(BACKUP_TOKEN_KEY, t)
+    db.kv_set(BACKUP_STATUS_KEY, "{}")
+    return CloudConfig(u, t, "app")
+
+
+def clear_backup_config(db: Database) -> None:
+    db.kv_set(BACKUP_URL_KEY, "")
+    db.kv_set(BACKUP_TOKEN_KEY, "")
+    db.kv_set(BACKUP_STATUS_KEY, "{}")
+
+
+def keep_as_backup(db: Database, settings: Settings) -> CloudConfig:
+    """Moves the main server (address and token) to the backup slot, so a new main server can be set
+    up without typing the old server's token again. The main slot is left empty."""
+    cfg = get_config(db, settings)
+    if not cfg.configured:
+        raise ValueError("there is no main cloud server to keep as a backup")
+    _settle_old_marks(db, cfg.url)
+    b = save_backup_config(db, cfg.url, cfg.token)
+    db.kv_set(BACKUP_STATUS_KEY, db.kv_get(STATUS_KEY) or "{}")   # its history goes with it
+    clear_config(db)
+    return b
+
+
 def record(db: Database, *, ok: bool, rows: int = 0, error: str | None = None, configured: bool = True,
-           now: datetime | None = None) -> None:
+           now: datetime | None = None, key: str = STATUS_KEY) -> None:
     now = now or utcnow()
-    st = read_status(db)
+    st = read_status(db, key)
     st.update({"configured": configured, "last_attempt_at": iso(now)})
     if ok:
         st.update({"last_ok_at": iso(now), "last_rows": rows, "last_error": None})
         st["total_rows"] = int(st.get("total_rows") or 0) + rows
     else:
         st["last_error"] = (error or "")[:200] or None
-    db.kv_set(STATUS_KEY, json.dumps(st))
+    db.kv_set(key, json.dumps(st))
 
 
-def read_status(db: Database) -> dict[str, Any]:
+def read_status(db: Database, key: str = STATUS_KEY) -> dict[str, Any]:
     try:
-        return json.loads(db.kv_get(STATUS_KEY) or "{}")
+        return json.loads(db.kv_get(key) or "{}")
     except ValueError:
         return {}
 
 
-def state(db: Database, settings: Settings, now: datetime | None = None) -> dict[str, Any]:
-    """What the app and the display show. Never includes the token."""
+def state(db: Database, settings: Settings, now: datetime | None = None, backup: bool = False) -> dict[str, Any]:
+    """What the app and the display show. Never includes the token. ``backup`` gives the backup
+    server's state instead (no ``required``)."""
     now = now or utcnow()
-    cfg = get_config(db, settings)
-    st = read_status(db)
+    cfg = get_backup_config(db, settings) if backup else get_config(db, settings)
+    st = read_status(db, BACKUP_STATUS_KEY if backup else STATUS_KEY)
     last_ok = parse_iso(st.get("last_ok_at"))
     last_try = parse_iso(st.get("last_attempt_at"))
     if not cfg.configured:
@@ -121,10 +183,14 @@ def state(db: Database, settings: Settings, now: datetime | None = None) -> dict
         health = "error"
     else:
         health = "ok"
-    return {"required": True, "configured": cfg.configured, "source": cfg.source, "url": cfg.url,
-            "token_set": bool(cfg.token), "health": health, "last_ok_at": st.get("last_ok_at"),
-            "last_attempt_at": st.get("last_attempt_at"), "last_error": st.get("last_error"),
-            "last_rows": st.get("last_rows"), "total_rows": st.get("total_rows")}
+    out = {"required": not backup, "configured": cfg.configured, "source": cfg.source, "url": cfg.url,
+           "token_set": bool(cfg.token), "health": health, "last_ok_at": st.get("last_ok_at"),
+           "last_attempt_at": st.get("last_attempt_at"), "last_error": st.get("last_error"),
+           "last_rows": st.get("last_rows"), "total_rows": st.get("total_rows")}
+    if not backup:
+        b = state(db, settings, now, backup=True)
+        out["backup"] = {k: b[k] for k in ("configured", "url", "health", "last_ok_at", "last_error")}
+    return out
 
 
 def alert_condition(db: Database, settings: Settings, now: datetime | None = None,

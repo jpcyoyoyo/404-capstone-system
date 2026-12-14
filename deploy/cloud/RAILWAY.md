@@ -128,10 +128,11 @@ Signing out turns notifications off on that device. If the test does not arrive 
 on Android, check that notifications for Chrome (or the installed app) are allowed in the phone's
 settings and that battery saving is not restricting Chrome.
 
-**Moving to another server (for example Hostinger):** put the same `GH_VAPID_PRIVATE_KEY` in the
-new server's `cloud.env`, with `GH_VAPID_SUBJECT` set to its https address. A subscription
-belongs to the address it was made on, so each phone opens the new address, installs it and turns
-notifications on again there.
+**Moving to another server (for example Hostinger, `HOSTINGER.md`):** put the same
+`GH_VAPID_PRIVATE_KEY` in the new server's `cloud.env`. A subscription belongs to the address it
+was made on, so each phone turns notifications off at the Railway address, then opens the new
+address, installs it and turns them on there. Railway can stay as a backup server that the Pi
+keeps feeding (`sudo ghctl cloud keep-as-backup`, HOSTINGER.md step 6).
 
 ## When something goes wrong
 

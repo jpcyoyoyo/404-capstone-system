@@ -14,6 +14,12 @@ Signed-out devices (``revoked_sessions``) are merged both ways in the same way.
 The cloud server is required in production: when it is not set up, or cannot be reached, each pass
 records why (greenhouse/cloud.py) and the control service raises an alert. Nothing is lost while the
 connection is down: the watermarks only move after the server has accepted a batch.
+
+A second, backup server (``ghctl cloud keep-as-backup`` / ``setup --backup``) gets the same data in
+the same pass, after the main one; it is tried even when the main server is down. Each server has
+its own watermarks (``cloud:sent:<host>:<table>``, kept on the Pi), so a new server receives the
+whole history, not only rows added after the switch (14 Dec 2026: before, one set of watermarks
+``sync:<table>`` served whichever server was set, and a new server got no history).
 """
 from __future__ import annotations
 
@@ -36,6 +42,36 @@ BATCH = 2000          # rows per request
 UPSERT_CHUNK = 500    # rows per INSERT statement on the cloud side
 TIMEOUT_S = 120       # a first upload into a cold cloud database can take a while
 CLOUD_PREFIX = "cloud:"   # greenhouse/cloud.py PREFIX
+SENT_PREFIX = "cloud:sent:"   # + "<host>:<table>": highest id that server has accepted
+LEGACY_PREFIX = "sync:"       # before 14 Dec 2026: one watermark per table for whichever server was set
+
+
+def sent_key(server: str, table: str) -> str:
+    return f"{SENT_PREFIX}{server}:{table}"
+
+
+def adopt_legacy_marks(db: Database, server: str) -> int:
+    """Gives the old single watermarks to ``server`` (the main server when the new code first runs,
+    which is the server they were counting for), then empties them. Returns how many moved."""
+    moved = 0
+    for model in SYNCED_APPEND_TABLES:
+        old = db.kv_get(LEGACY_PREFIX + model.__tablename__)
+        if old and not db.kv_get(sent_key(server, model.__tablename__)):
+            db.kv_set(sent_key(server, model.__tablename__), old)
+            moved += 1
+        if old:
+            db.kv_set(LEGACY_PREFIX + model.__tablename__, "")
+    if moved:
+        log.info("upload marks of the old single cloud connection given to %s", server)
+    return moved
+
+
+def resend_all(db: Database, url: str) -> None:
+    """Forget what ``url``'s server has accepted, so the next passes send it the whole history again
+    (e.g. after its database was emptied). The server upserts, so nothing is duplicated."""
+    from ..cloud import server_id
+    for model in SYNCED_APPEND_TABLES:
+        db.kv_set(sent_key(server_id(url), model.__tablename__), "")
 
 
 def _attrs(model):
@@ -178,40 +214,72 @@ def apply_cloud_revocations(db: Database, rows: list[dict[str, Any]]) -> int:
     return n
 
 
-class SyncService:
-    """Pushes the controller's data to the cloud server.
+class _Target:
+    """One server to send to: address, token, the status key it reports in, and (tests) a stand-in."""
 
-    With ``settings`` the server address and token are looked up before every pass (database first,
+    def __init__(self, url: str, token: str, status_key: str, post=None):
+        from ..cloud import server_id
+        self.url, self.token, self.status_key, self.post = url.rstrip("/"), token, status_key, post
+        self.server = server_id(self.url)
+
+
+class SyncService:
+    """Pushes the controller's data to the cloud server, and to a backup server if one is set.
+
+    With ``settings`` the server addresses and tokens are looked up before every pass (database first,
     then the environment, see greenhouse/cloud.py), so a server set up from the app is used within a
-    minute. ``cloud_url``/``token`` fix them instead (tests, one-off runs)."""
+    minute. ``cloud_url``/``token`` (and ``backup_url``/``backup_token``) fix them instead (tests,
+    one-off runs); ``post``/``backup_post`` replace the HTTP request in tests."""
 
     def __init__(self, db: Database, cloud_url: str | None = None, token: str | None = None, interval_s: float = 60.0,
-                 post=None, settings=None):
+                 post=None, settings=None, backup_url: str | None = None, backup_token: str | None = None,
+                 backup_post=None):
         self.db, self.interval_s, self.settings = db, interval_s, settings
         self.cloud_url = cloud_url.rstrip("/") if cloud_url else None
         self.token = token
+        self.backup_url = backup_url.rstrip("/") if backup_url else None
+        self.backup_token = backup_token
         self._fixed_post = post
+        self._backup_post = backup_post
         self._stop = threading.Event()
         self.online = False
+        self.backup_online = False
         self._warned_unconfigured = False
 
     def _resolve(self) -> bool:
         if self.settings is not None:
-            from ..cloud import get_config
+            from ..cloud import get_backup_config, get_config
             cfg = get_config(self.db, self.settings)
             self.cloud_url, self.token = (cfg.url.rstrip("/") if cfg.url else None), cfg.token
+            b = get_backup_config(self.db, self.settings)
+            self.backup_url, self.backup_token = (b.url.rstrip("/") if b.url else None), b.token
         return bool(self.cloud_url and self.token)
 
-    def _post(self, table: str, rows: list[dict]) -> dict | None:
-        """Send one batch; returns the cloud's reply (JSON), if any."""
-        if self._fixed_post is not None:
-            return self._fixed_post(table, rows)
-        return self._http_post(table, rows)
+    def _main(self) -> _Target | None:
+        from ..cloud import STATUS_KEY
+        if not (self.cloud_url and self.token):
+            return None
+        t = _Target(self.cloud_url, self.token, STATUS_KEY, self._fixed_post)
+        adopt_legacy_marks(self.db, t.server)
+        return t
 
-    def _http_post(self, table: str, rows: list[dict]) -> dict | None:
+    def _backup(self) -> _Target | None:
+        from ..cloud import BACKUP_STATUS_KEY
+        if not (self.backup_url and self.backup_token):
+            return None
+        return _Target(self.backup_url, self.backup_token, BACKUP_STATUS_KEY, self._backup_post)
+
+    def _post(self, table: str, rows: list[dict], target: _Target | None = None) -> dict | None:
+        """Send one batch; returns the cloud's reply (JSON), if any."""
+        target = target or self._main()
+        if target.post is not None:
+            return target.post(table, rows)
+        return self._http_post(table, rows, target)
+
+    def _http_post(self, table: str, rows: list[dict], target: _Target) -> dict | None:
         body = json.dumps({"table": table, "rows": rows}).encode()
-        req = urllib.request.Request(f"{self.cloud_url}/sync/ingest", data=body, method="POST",
-                                     headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.token}"})
+        req = urllib.request.Request(f"{target.url}/sync/ingest", data=body, method="POST",
+                                     headers={"Content-Type": "application/json", "Authorization": f"Bearer {target.token}"})
         with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:
             if r.status >= 300:
                 raise RuntimeError(f"cloud returned {r.status}")
@@ -220,9 +288,13 @@ class SyncService:
             except ValueError:
                 return None
 
-    def sync_once(self, progress=None) -> int:
-        """Send everything new. ``progress(rows)`` is called after each accepted request, so the
-        status shows a long first upload moving instead of "waiting" until it has all gone."""
+    def sync_once(self, progress=None, target: _Target | None = None) -> int:
+        """Send everything new to one server (the main one unless ``target`` is given).
+        ``progress(rows)`` is called after each accepted request, so the status shows a long first
+        upload moving instead of "waiting" until it has all gone."""
+        target = target or self._main()
+        if target is None:
+            raise RuntimeError("no cloud server set")
         sent = 0
 
         def accepted(n: int) -> None:
@@ -238,13 +310,13 @@ class SyncService:
                 q = select(model)
                 if model is Alert:
                     q = q.where((Alert.resolved_at.is_(None)) | (Alert.raised_at > utcnow() - timedelta(days=7)))
-                if model is KeyValue:   # the cloud token and connection status stay on the Pi
-                    q = q.where(~KeyValue.key.startswith(CLOUD_PREFIX))
+                if model is KeyValue:   # the cloud tokens, upload marks and connection status stay on the Pi
+                    q = q.where(~KeyValue.key.startswith(CLOUD_PREFIX)).where(~KeyValue.key.startswith(LEGACY_PREFIX))
                 batch = [row_to_dict(r) for r in s.execute(q).scalars().all()]
             # Signed-out devices are asked for even when the Pi has none, so sign-outs on the cloud come back.
             if batch or model is RevokedSession:
                 try:
-                    reply = self._post(model.__tablename__, batch)
+                    reply = self._post(model.__tablename__, batch, target)
                 except urllib.error.HTTPError as e:
                     if model is RevokedSession and e.code == 422:   # a cloud server from before 19 Nov 2026
                         log.debug("cloud server does not take signed-out devices yet; update it")
@@ -256,7 +328,7 @@ class SyncService:
                     apply_cloud_revocations(self.db, reply["revoked_sessions"])
                 accepted(len(batch))
         for model in SYNCED_APPEND_TABLES:
-            key = f"sync:{model.__tablename__}"
+            key = sent_key(target.server, model.__tablename__)
             while not self._stop.is_set():
                 wm = int(self.db.kv_get(key, "0") or 0)
                 with self.db.session() as s:
@@ -264,45 +336,64 @@ class SyncService:
                     batch = [row_to_dict(r) for r in rows]
                 if not batch:
                     break
-                self._post(model.__tablename__, batch)
+                self._post(model.__tablename__, batch, target)
                 self.db.kv_set(key, str(batch[-1]["id"]))
                 accepted(len(batch))
                 if len(batch) < BATCH:
                     break
         return sent
 
-    def run_pass(self) -> int | None:
-        """One pass with bookkeeping for the app and the alerts. Returns rows sent, or None if not configured."""
+    def _pass_to(self, target: _Target, was_online: bool, label: str) -> tuple[int, bool]:
+        """One pass to one server with its bookkeeping. Returns (rows sent, online)."""
         from .. import cloud
-        if not self._resolve():
+        online = was_online
+
+        def progress(rows: int) -> None:
+            nonlocal online
+            if not online:
+                log.info("%s reachable (%s)", label, target.url)
+            online = True
+            cloud.record(self.db, ok=True, rows=rows, key=target.status_key)
+
+        try:
+            n = self.sync_once(progress, target)
+        except Exception as e:
+            if online:
+                log.warning("%s unreachable (%s); will retry — local operation is unaffected", label, e)
+            cloud.record(self.db, ok=False, error=_reason(e), key=target.status_key)
+            return 0, False
+        if not n:   # nothing new: still a successful pass
+            if not online:
+                log.info("%s reachable (%s)", label, target.url)
+            online = True
+            cloud.record(self.db, ok=True, rows=0, key=target.status_key)
+        return n, online
+
+    def run_pass(self) -> int | None:
+        """One pass with bookkeeping for the app and the alerts: the main server, then the backup
+        server (tried even when the main one is down). Returns rows sent to the main server, or None
+        if no main server is set."""
+        from .. import cloud
+        configured = self._resolve()
+        result: int | None
+        if not configured:
             if not self._warned_unconfigured:
                 log.warning("cloud server not set up — run `sudo ghctl cloud setup`, or use More → Settings → Cloud")
                 self._warned_unconfigured = True
             cloud.record(self.db, ok=False, configured=False, error="not set up")
             self.online = False
-            return None
-        self._warned_unconfigured = False
-        def progress(rows: int) -> None:
-            if not self.online:
-                log.info("cloud reachable (%s)", self.cloud_url)
-            self.online = True
-            cloud.record(self.db, ok=True, rows=rows)
-
-        try:
-            n = self.sync_once(progress)
-        except Exception as e:
-            if self.online:
-                log.warning("cloud unreachable (%s); will retry — local operation is unaffected", e)
-            self.online = False
-            cloud.record(self.db, ok=False, error=_reason(e))
-            return 0
-        if not n:   # nothing new: still a successful pass
-            if not self.online:
-                log.info("cloud reachable (%s)", self.cloud_url)
-            self.online = True
-            cloud.record(self.db, ok=True, rows=0)
-        log.debug("synced %d rows", n)
-        return n
+            result = None
+        else:
+            self._warned_unconfigured = False
+            result, self.online = self._pass_to(self._main(), self.online, "cloud")
+            log.debug("synced %d rows", result)
+        b = self._backup()
+        if b is not None:
+            if configured and b.server == cloud.server_id(self.cloud_url or ""):
+                cloud.record(self.db, ok=False, error="same server as the main one", key=b.status_key)
+            else:
+                _, self.backup_online = self._pass_to(b, self.backup_online, "backup cloud")
+        return result
 
     def start(self) -> None:
         threading.Thread(target=self._loop, name="sync", daemon=True).start()

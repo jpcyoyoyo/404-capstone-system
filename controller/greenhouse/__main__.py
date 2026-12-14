@@ -8,6 +8,9 @@
   schema-sql               print the MySQL DDL
   hw …                     bench and commissioning checks (see greenhouse/hwcheck.py)
   cloud status|setup|test  connection to the cloud server (required in production)
+  cloud keep-as-backup     move the main server to the backup place (then set up the new one)
+  cloud remove-backup      stop sending to the backup server
+  cloud resend [--backup]  send that server the whole history again (after its database was emptied)
   stage                    the growth stage and its schedule
 """
 from __future__ import annotations
@@ -151,7 +154,13 @@ def main(argv: list[str] | None = None) -> None:
     cs.add_argument("url", help="e.g. https://greenhouse.example.com")
     cs.add_argument("--token", default=None, help="GH_SYNC_TOKEN from the server's cloud.env (prompted if omitted)")
     cs.add_argument("--force", action="store_true", help="save even if the test fails")
-    csub.add_parser("test")
+    cs.add_argument("--backup", action="store_true", help="set the backup server instead of the main one")
+    ct = csub.add_parser("test")
+    ct.add_argument("--backup", action="store_true", help="test the backup server")
+    csub.add_parser("keep-as-backup", help="move the main server (address and token) to the backup place")
+    csub.add_parser("remove-backup", help="stop sending to the backup server")
+    cr = csub.add_parser("resend", help="send the whole history again to the main (or --backup) server")
+    cr.add_argument("--backup", action="store_true")
     sub.add_parser("stage")
     pu = sub.add_parser("push", help="Web Push notifications from the cloud server")
     pusub = pu.add_subparsers(dest="push_cmd", required=True)
@@ -311,6 +320,14 @@ def main(argv: list[str] | None = None) -> None:
 
 def _cloud_cli(args, settings: Settings, db) -> None:
     from . import cloud
+    from .models import AuditLog
+    backup = bool(getattr(args, "backup", False))
+    which = "backup server" if backup else "cloud server"
+
+    def audit(action: str, detail: dict) -> None:
+        with db.session() as s:
+            s.add(AuditLog(actor="ghctl", action=action, target="cloud", detail=detail))
+
     if args.cloud_cmd == "status":
         st = cloud.state(db, settings)
         words = {"ok": "connected", "waiting": "set up — waiting for the first upload", "error": "NOT REACHABLE",
@@ -320,18 +337,55 @@ def _cloud_cli(args, settings: Settings, db) -> None:
         print(f"last upload:   {st['last_ok_at'] or 'never'}" + (f" — {st['last_rows']} rows" if st.get("last_rows") is not None else ""))
         if st.get("last_error"):
             print(f"last problem:  {st['last_error']}")
+        b = cloud.state(db, settings, backup=True)
+        if b["configured"]:
+            bw = {**words, "not_configured": "not set"}
+            print(f"\nbackup server: {bw.get(b['health'], b['health'])}")
+            print(f"address:       {b['url']}  (from {b['source']})")
+            print(f"last upload:   {b['last_ok_at'] or 'never'}" + (f" — {b['last_rows']} rows" if b.get("last_rows") is not None else ""))
+            if b.get("last_error"):
+                print(f"last problem:  {b['last_error']}")
+        else:
+            print("\nbackup server: none")
         if st["health"] == "not_configured":
             print("\nSet it up:  sudo ghctl cloud setup https://<server address>")
         return
-    if args.cloud_cmd == "test":
-        cfg = cloud.get_config(db, settings)
+    if args.cloud_cmd == "keep-as-backup":
+        try:
+            b = cloud.keep_as_backup(db, settings)
+        except ValueError as e:
+            sys.exit(str(e))
+        audit("cloud_kept_as_backup", {"url": b.url})
+        print(f"{b.url} is now the backup server (it keeps its place in the upload).\n"
+              "The main place is empty: set up the new server now, e.g.\n"
+              "  sudo ghctl cloud setup https://<new server address>")
+        return
+    if args.cloud_cmd == "remove-backup":
+        b = cloud.get_backup_config(db, settings)
+        if b.source == "env":
+            sys.exit("the backup server comes from GH_CLOUD_BACKUP_URL in /etc/greenhouse/greenhouse.env: remove it there")
+        cloud.clear_backup_config(db)
+        audit("cloud_backup_removed", {"url": b.url})
+        print("backup server removed" if b.url else "there was no backup server")
+        return
+    if args.cloud_cmd == "resend":
+        cfg = cloud.get_backup_config(db, settings) if backup else cloud.get_config(db, settings)
         if not cfg.configured:
-            sys.exit("not set up — run: sudo ghctl cloud setup https://<server address>")
+            sys.exit(f"no {which} set")
+        from .services.sync import resend_all
+        resend_all(db, cfg.url)
+        audit("cloud_resend", {"url": cfg.url})
+        print(f"{cfg.url} will get the whole history again over the next passes (the server keeps no duplicates)")
+        return
+    if args.cloud_cmd == "test":
+        cfg = cloud.get_backup_config(db, settings) if backup else cloud.get_config(db, settings)
+        if not cfg.configured:
+            sys.exit(f"no {which} set — run: sudo ghctl cloud setup{' --backup' if backup else ''} https://<server address>")
         res = cloud.test_connection(cfg.url, cfg.token)
     else:
         token = args.token
         while not token:
-            token = getpass.getpass("Sync token (GH_SYNC_TOKEN in the server's cloud.env; nothing shows while typing): ").strip()
+            token = getpass.getpass("Sync token (GH_SYNC_TOKEN in the server's settings; nothing shows while typing): ").strip()
         try:
             url = cloud.normalise_url(args.url)
         except ValueError as e:
@@ -343,13 +397,15 @@ def _cloud_cli(args, settings: Settings, db) -> None:
         if not res["ok"] and not args.force:
             sys.exit("not saved — fix the problem above, or add --force to save anyway")
         try:
-            cloud.save_config(db, url, token)
+            if backup:
+                cloud.save_backup_config(db, url, token)
+            else:
+                cloud.save_config(db, url, token, settings)
         except ValueError as e:
             sys.exit(str(e))
-        from .models import AuditLog
-        with db.session() as s:
-            s.add(AuditLog(actor="ghctl", action="cloud_configured", target="cloud", detail={"url": url, "tested": res["ok"]}))
-        print(f"saved: {url}. greenhouse-sync starts uploading within a minute (check: sudo ghctl cloud status)")
+        audit("cloud_backup_configured" if backup else "cloud_configured", {"url": url, "tested": res["ok"]})
+        print(f"saved as the {which}: {url}. greenhouse-sync starts uploading within a minute "
+              "(check: sudo ghctl cloud status)")
     elif not res["ok"]:
         sys.exit(1)
 
