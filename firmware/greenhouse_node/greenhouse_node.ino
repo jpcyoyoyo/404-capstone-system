@@ -9,6 +9,14 @@
 //    (PuTTY "Telnet", or firmware/tools/node-log.ps1), after the password; commands as below.
 //  - OTA uploads: the board shows in the Arduino IDE under Tools > Port as gh-node-a / gh-node-b.
 // Commands (Serial Monitor or network log): help, status, read, soil [n], scan, reboot, quit.
+//
+// Read checks (14 Dec 2026, from the bench re-check of 12-13 Dec; Software_Build_Status N1-N4):
+//  - N1 soil: every ADS1115 transfer is checked, the input setting is read back, each channel is read
+//    twice and must agree, and -1 / 0 / -32768 / anything outside SOIL_MIN..SOIL_MAX is not sent as good.
+//  - N2 DHT22: a reading that is exactly half the last good one (or half the other sensors') is read
+//    again; still halved, it goes out as not ok ("read_suspect").
+//  - N3: a missing BH1750 or ADS1115 is looked for again every publish cycle, no restart needed.
+//  - N4: "status" says when the ADC only moves in steps of 16 counts (a 12-bit ADS1015-type board).
 #if defined(ESP8266) && __has_include("config_a.h")
   #include "config_a.h"
 #elif defined(ESP32) && __has_include("config_b.h")
@@ -17,7 +25,7 @@
   #include "config.h"
 #endif
 
-#define FW_VERSION "2026-11-11 (network log + OTA, ESP32 tx 8.5 dBm)"
+#define FW_VERSION "2026-12-14 (read checks: soil, DHT halving, sensor re-detect)"
 
 // ESP32 only: transmit power. The default (about 19.5 dBm) draws current peaks of about 240 mA in
 // each transmit burst; 8.5 dBm lowers them. Test of 11 Nov 2026 for Node B's broker drops (A12 T9).
@@ -69,6 +77,21 @@ bool haveLight = false, haveAds = false;
 // 121,000 lux, so real greenhouse light should never reach the top count, at about 1.9 lux per count.
 static const uint8_t BH1750_MTREG = 31;
 static const float LUX_FULL_SCALE = 65535.0f / 1.2f * (69.0f / BH1750_MTREG);
+
+// N1 soil read checks (14 Dec 2026). Proposed bounds, to agree with the A13 points: every probe's wet
+// point is above 7,800 counts and its dry point below 21,800. Two reads of one channel must agree
+// within SOIL_AGREE counts.
+static const int16_t SOIL_MIN = 6000, SOIL_MAX = 23500, SOIL_AGREE = 200;
+static const uint8_t ADS_ADDR = 0x48;
+// Single-shot, PGA ±4.096 V (GAIN_ONE), 128 SPS, comparator off; the input (MUX) is added per channel.
+static const uint16_t ADS_CFG = 0x8000 | 0x0200 | 0x0100 | 0x0080 | 0x0003;
+uint8_t lightFails = 0;          // N3: three failed light reads in a row and the BH1750 is looked for again
+uint16_t adcLowBits = 0;         // N4: OR of the low 4 bits of recent good soil reads
+uint8_t adcSeen = 0;
+
+// N2: last good DHT22 reading per sensor, to spot a halved one.
+float dhtLastT[3] = {NAN, NAN, NAN}, dhtLastH[3] = {NAN, NAN, NAN};
+uint32_t dhtLastAt[3] = {0, 0, 0};
 
 char topicRaw[64], topicStatus[64];
 uint32_t seq = 0, lastPublish = 0, lastConnected = 0;
@@ -213,6 +236,100 @@ void connectMqtt() {
   }
 }
 
+// ---------- N1: ADS1115 read with every step checked ----------
+// Writes the input setting, reads it back (a lost write showed up on 13 Dec as the same number on all
+// three channels), waits for the conversion and reads the result. Returns false on any I2C failure.
+bool adsReg(uint8_t reg, uint16_t &v) {
+  Wire.beginTransmission(ADS_ADDR);
+  Wire.write(reg);
+  if (Wire.endTransmission() != 0) return false;
+  if (Wire.requestFrom(ADS_ADDR, (uint8_t)2) != 2) return false;
+  v = ((uint16_t)Wire.read() << 8) | Wire.read();
+  return true;
+}
+bool adsRead(uint8_t ch, int16_t &counts, const char *&err) {
+  uint16_t cfg = ADS_CFG | (uint16_t)(0x4000 | (ch << 12));
+  Wire.beginTransmission(ADS_ADDR);
+  Wire.write(0x01);
+  Wire.write((uint8_t)(cfg >> 8));
+  Wire.write((uint8_t)(cfg & 0xFF));
+  if (Wire.endTransmission() != 0) { err = "i2c_failed"; return false; }
+  uint16_t back = 0;
+  if (!adsReg(0x01, back)) { err = "i2c_failed"; return false; }
+  if ((back & 0x7FFF) != (cfg & 0x7FFF)) { err = "input_not_set"; return false; }
+  uint32_t t0 = millis();
+  while (!(back & 0x8000)) {                 // OS bit: 1 when the conversion is done (about 8 ms)
+    if (millis() - t0 > 30) { err = "no_conversion"; return false; }
+    delay(2);
+    if (!adsReg(0x01, back)) { err = "i2c_failed"; return false; }
+  }
+  uint16_t raw = 0;
+  if (!adsReg(0x00, raw)) { err = "i2c_failed"; return false; }
+  counts = (int16_t)raw;
+  return true;
+}
+bool soilPlausible(int16_t c) { return c != -1 && c != 0 && c != -32768 && c >= SOIL_MIN && c <= SOIL_MAX; }
+
+// One soil value: two reads that both pass and agree, else one retry, else not ok with the reason.
+// `counts` is the mean of the two reads (or the last read, for the log, when it failed).
+bool readSoil(uint8_t ch, int16_t &counts, const char *&err) {
+  for (int attempt = 0; attempt < 2; attempt++) {
+    if (attempt) waitServicing(50);
+    int16_t a = 0, b = 0;
+    err = nullptr;
+    if (!adsRead(ch, a, err)) continue;
+    counts = a;
+    if (!adsRead(ch, b, err)) continue;
+    counts = b;
+    if (!soilPlausible(a) || !soilPlausible(b)) { err = "out_of_range"; continue; }
+    if (abs((int)a - (int)b) > SOIL_AGREE) { err = "unsteady"; continue; }
+    counts = (int16_t)(((int32_t)a + b) / 2);
+    adcLowBits |= (uint16_t)(a | b) & 0x0F;
+    if (adcSeen < 255) adcSeen++;
+    if (adcSeen >= 40) { adcSeen = 0; adcLowBits = 0; }   // look at the most recent reads only
+    return true;
+  }
+  return false;
+}
+
+// N4: a 12-bit board (ADS1015 type, like the BOGI 7R) only moves in steps of 16 counts.
+bool adc12bit() { return adcSeen >= 20 && adcLowBits == 0; }
+
+// ---------- N3: look for a missing sensor again every cycle ----------
+void findSensors() {
+  if (!haveLight) {
+    haveLight = lightMeter.begin(BH1750::CONTINUOUS_HIGH_RES_MODE);
+    if (haveLight) {
+      if (!lightMeter.setMTreg(BH1750_MTREG)) Log.println("bh1750: setMTreg failed");
+      lightFails = 0;
+      Log.printf("bh1750 0x%02X: found\n", BH1750_ADDR);
+    }
+  }
+  if (!haveAds) {
+    haveAds = ads.begin(ADS_ADDR);
+    if (haveAds) { ads.setGain(GAIN_ONE); adcSeen = 0; adcLowBits = 0; Log.println("ads1115 0x48: found"); }
+  }
+}
+
+// ---------- N2: a DHT22 reading at exactly half of the true one ----------
+// The board can miss the first bit of the sensor's reply; the halved data still passes the checksum
+// (Node A, 12 Dec 2026: 12.5 C / 46.8 %RH between readings of 25.0 C / 93.6 %RH).
+bool isHalf(float t, float h, float refT, float refH) {
+  return !isnan(refT) && !isnan(refH) && refT > 1.0f && refH > 1.0f
+      && fabsf(t - refT / 2) <= 0.2f && fabsf(h - refH / 2) <= 0.2f;
+}
+bool dhtHalved(int i, const float tv[3], const float hv[3]) {
+  float t = tv[i], h = hv[i];
+  if (isnan(t) || isnan(h)) return false;
+  bool recent = dhtLastAt[i] && millis() - dhtLastAt[i] < 10UL * 60 * 1000;
+  if (recent && isHalf(t, h, dhtLastT[i], dhtLastH[i])) return true;
+  float ot[2], oh[2]; int n = 0;                     // the other two sensors (median of two = mean)
+  for (int j = 0; j < 3; j++) if (j != i && !isnan(tv[j]) && !isnan(hv[j])) { ot[n] = tv[j]; oh[n] = hv[j]; n++; }
+  if (n == 0) return false;
+  float mt = n == 2 ? (ot[0] + ot[1]) / 2 : ot[0], mh = n == 2 ? (oh[0] + oh[1]) / 2 : oh[0];
+  return isHalf(t, h, mt, mh);
+}
+
 // One light reading. A result at the top count (0xFFFF) is treated as a failed read, not as light:
 // in A11 T9 Node A sent 54,612.5 lux (the old full scale) 15 times in an hour in a room at about 35 lux.
 // Retries once, then reports "full_scale" so the Pi stores it INVALID and the controller holds the lights.
@@ -225,8 +342,10 @@ float readLux(const char *&err) {
     lux = lightMeter.readLightLevel();
     if (lux < 0) err = "read_failed";
     else if (lux >= LUX_FULL_SCALE * 0.999f) err = "full_scale";
-    else { err = nullptr; return lux; }
+    else { err = nullptr; lightFails = 0; return lux; }
   }
+  // N3: a sensor that lost power comes back unconfigured; after 3 failed cycles, set it up again.
+  if (err && !strcmp(err, "read_failed") && ++lightFails >= 3) { haveLight = false; lightFails = 0; }
   return lux;
 }
 
@@ -238,6 +357,7 @@ void publishReadings(bool send) {
   putTimestamp(doc);
   if (send) doc["seq"] = ++seq;
   JsonArray arr = doc["readings"].to<JsonArray>();
+  findSensors();                           // N3
 
   float tv[3], hv[3];
   bool anyFailed = false;
@@ -254,20 +374,40 @@ void publishReadings(bool send) {
       hv[i] = dht[i].readHumidity(true);
     }
   }
+  // N2: a halved reading is read again once; still halved, it is not sent as good.
+  bool halved[3] = {false, false, false}, anyHalved = false;
+  for (int i = 0; i < 3; i++) if (dhtHalved(i, tv, hv)) { halved[i] = anyHalved = true; }
+  if (anyHalved) {
+    waitServicing(2100);
+    for (int i = 0; i < 3; i++) {
+      if (!halved[i]) continue;
+      Log.printf("dht_%s_%02d  %.1f C / %.1f %%RH looks halved, reading again\n", ZONE, i + 1, tv[i], hv[i]);
+      tv[i] = dht[i].readTemperature(false, true);
+      hv[i] = dht[i].readHumidity(true);
+      halved[i] = isnan(tv[i]) || isnan(hv[i]) || dhtHalved(i, tv, hv);
+    }
+  }
   for (int i = 0; i < 3; i++) {
     float t = tv[i], h = hv[i];
-    addReading(arr, sensorId("temp", i + 1), t, !isnan(t), "read_failed");
-    addReading(arr, sensorId("hum", i + 1), h, !isnan(h), "read_failed");
-    Log.printf("dht_%s_%02d  %6.1f C  %6.1f %%RH\n", ZONE, i + 1, t, h);
+    bool ok = !isnan(t) && !isnan(h) && !halved[i];
+    const char *err = halved[i] && !isnan(t) && !isnan(h) ? "read_suspect" : "read_failed";
+    addReading(arr, sensorId("temp", i + 1), t, ok, err);
+    addReading(arr, sensorId("hum", i + 1), h, ok, err);
+    if (ok) { dhtLastT[i] = t; dhtLastH[i] = h; dhtLastAt[i] = millis(); }
+    Log.printf("dht_%s_%02d  %6.1f C  %6.1f %%RH%s\n", ZONE, i + 1, t, h, ok ? "" : halved[i] ? "  read_suspect (halved)" : "");
   }
 
+  int i2cFails = 0;
   for (int ch = 0; ch < 3; ch++) {
     if (!haveAds) { addReading(arr, sensorId("soil", ch + 1), 0, false, "ads_missing"); continue; }
-    int16_t counts = ads.readADC_SingleEnded(ch);
-    bool ok = counts > -100;                // a disconnected input floats; negative counts mean a wiring fault
-    addReading(arr, sensorId("soil", ch + 1), counts, ok, "out_of_range");
-    Log.printf("soil_%s_%02d  %6d counts  %.3f V\n", ZONE, ch + 1, counts, ads.computeVolts(counts));
+    int16_t counts = 0;
+    const char *err = nullptr;
+    bool ok = readSoil(ch, counts, err);    // N1
+    if (!ok && err && (!strcmp(err, "i2c_failed") || !strcmp(err, "no_conversion"))) i2cFails++;
+    addReading(arr, sensorId("soil", ch + 1), counts, ok, err ? err : "read_failed");
+    Log.printf("soil_%s_%02d  %6d counts  %.3f V%s%s\n", ZONE, ch + 1, counts, ads.computeVolts(counts), ok ? "" : "  NOT OK: ", ok ? "" : err);
   }
+  if (haveAds && i2cFails == 3) { haveAds = false; Log.println("ads1115: no answer on any channel; looking for it again next cycle"); }
 
   const char *lightErr = nullptr;
   float lux = readLux(lightErr);
@@ -328,6 +468,9 @@ void cmdStatus() {
   Log.printf("mqtt: %s %s:%d, last seq %lu, every %lu s\n", mqtt.connected() ? "connected to" : "NOT connected to",
              brokerHost, MQTT_PORT, (unsigned long)seq, (unsigned long)(PUBLISH_MS / 1000));
   Log.printf("sensors: bh1750 0x%02X %s, ads1115 0x48 %s\n", BH1750_ADDR, haveLight ? "found" : "MISSING", haveAds ? "found" : "MISSING");
+  if (haveAds && adcSeen >= 20)
+    Log.println(adc12bit() ? "adc: steps of 16 counts (12-bit, ADS1015-type board)" : "adc: 16-bit steps (ADS1115)");
+  Log.printf("soil checks: good between %d and %d counts, two reads within %d\n", SOIL_MIN, SOIL_MAX, SOIL_AGREE);
   time_t now = time(nullptr);
   if (now < 1700000000) Log.println("time: not synced (readings go out with ts null)");
   else { struct tm t; gmtime_r(&now, &t); char b[24]; strftime(b, sizeof b, "%Y-%m-%d %H:%M:%S", &t); Log.printf("time: %s UTC\n", b); }
@@ -336,13 +479,17 @@ void cmdStatus() {
 // soil [n]: ADS1115 counts once a second, n times (1–300), then mean / min / max per channel.
 // These are the same counts the node publishes, so they can go into the app's Calibration form (A13).
 // Typing anything stops it early; scheduled publishing carries on meanwhile.
+// Each read is checked as in publishing (N1): a rejected read is printed with "!" and its reason and
+// left out of the mean, so the A13 points come from good reads only.
 void cmdSoil(const char *arg) {
+  findSensors();
   if (!haveAds) { Log.println("soil: ads1115 not found (try scan)"); return; }
   int n = arg && *arg ? atoi(arg) : 1;
   if (n < 1) n = 1;
   if (n > 300) n = 300;
   long sum[3] = {0, 0, 0};
   int16_t mn[3] = {32767, 32767, 32767}, mx[3] = {-32768, -32768, -32768};
+  int good[3] = {0, 0, 0};
   int done = 0;
   drainInput();
   for (int k = 0; k < n; k++) {
@@ -353,19 +500,26 @@ void cmdSoil(const char *arg) {
     }
     Log.printf("soil %3d/%d", k + 1, n);
     for (int ch = 0; ch < 3; ch++) {
-      int16_t c = ads.readADC_SingleEnded(ch);
-      sum[ch] += c; if (c < mn[ch]) mn[ch] = c; if (c > mx[ch]) mx[ch] = c;
-      Log.printf("  %s_%02d %6d (%.3f V)", ZONE, ch + 1, c, ads.computeVolts(c));
+      int16_t c = 0;
+      const char *err = nullptr;
+      if (readSoil(ch, c, err)) {
+        sum[ch] += c; good[ch]++; if (c < mn[ch]) mn[ch] = c; if (c > mx[ch]) mx[ch] = c;
+        Log.printf("  %s_%02d %6d (%.3f V)", ZONE, ch + 1, c, ads.computeVolts(c));
+      } else {
+        Log.printf("  %s_%02d %6d ! %s", ZONE, ch + 1, c, err ? err : "failed");
+      }
     }
     Log.println();
     done++;
   }
   if (done > 1) {
     for (int ch = 0; ch < 3; ch++) {
-      int16_t mean = (int16_t)lround((double)sum[ch] / done);
-      Log.printf("soil_%s_%02d  mean %6d counts (%.3f V)  min %6d  max %6d  over %d readings\n",
-                 ZONE, ch + 1, mean, ads.computeVolts(mean), mn[ch], mx[ch], done);
+      if (!good[ch]) { Log.printf("soil_%s_%02d  no good reads in %d\n", ZONE, ch + 1, done); continue; }
+      int16_t mean = (int16_t)lround((double)sum[ch] / good[ch]);
+      Log.printf("soil_%s_%02d  mean %6d counts (%.3f V)  min %6d  max %6d  over %d good of %d readings\n",
+                 ZONE, ch + 1, mean, ads.computeVolts(mean), mn[ch], mx[ch], good[ch], done);
     }
+    if (adc12bit()) Log.println("adc: steps of 16 counts (12-bit, ADS1015-type board)");
   }
 }
 
@@ -391,7 +545,7 @@ void runCommand(char *line, bool fromNet) {
     Log.println("help        this list");
     Log.println("status      firmware, uptime, Wi-Fi, MQTT, sensors found, time");
     Log.println("read        read every sensor now and print it (not published)");
-    Log.println("soil [n]    ADS1115 soil counts once a second, n times (max 300), then mean/min/max; type anything to stop");
+    Log.println("soil [n]    ADS1115 soil counts once a second, n times (max 300), then mean/min/max of the good reads; type anything to stop");
     Log.println("scan        list I2C devices (0x48 ads1115, 0x23 / 0x5C bh1750)");
     Log.println("reboot      restart the node");
     Log.println("quit        close the network log (network only)");

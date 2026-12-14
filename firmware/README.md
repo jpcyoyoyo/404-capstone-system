@@ -54,14 +54,24 @@ passwords close it. The password crosses the Wi-Fi unencrypted, so use one that 
 | Command | What it does |
 | --- | --- |
 | `help` | List the commands |
-| `status` | Firmware, uptime, Wi-Fi and signal, MQTT connection, sensors found, clock |
+| `status` | Firmware, uptime, Wi-Fi and signal, MQTT connection, sensors found, the ADC's step size (16 counts = a 12-bit ADS1015-type board), the soil check limits, clock |
 | `read` | Read every sensor now and print it; nothing is published |
-| `soil [n]` | ADS1115 soil counts once a second, n times (max 300), then mean / min / max per probe. Same counts as the node publishes, so usable for the app's Calibration form. Type anything to stop; scheduled publishing continues |
+| `soil [n]` | ADS1115 soil counts once a second, n times (max 300), then mean / min / max per probe over the good reads. Same checks as publishing: a rejected read shows `!` and why. Usable for the app's Calibration form. Type anything to stop; scheduled publishing continues |
 | `scan` | List I²C devices (0x48 ADS1115, 0x23 / 0x5C BH1750) |
 | `reboot` | Restart the node |
 | `quit` | Close the network log |
 
 The same commands work in the Serial Monitor over USB (no password there).
+
+**Read checks (firmware 2026-12-14).** From the bench re-check of 12–13 Dec:
+- Soil: every ADS1115 transfer is checked and the input setting read back; each channel is read twice
+  and the two must agree within 200 counts; −1, 0, −32,768 and anything outside 6,000–23,500 counts
+  (proposed bounds, to agree with the A13 points) go out `"ok": false` with `i2c_failed`,
+  `input_not_set`, `no_conversion`, `out_of_range` or `unsteady`.
+- DHT22: a reading at exactly half the sensor's last good one (or half the other two) is read again
+  after 2.1 s; still halved, it goes out `"ok": false` with `read_suspect`.
+- A missing BH1750 or ADS1115 is looked for again every publish cycle ("found" in the log), and a
+  BH1750 that fails three cycles in a row is set up again, so no restart is needed after a wiring fix.
 
 **OTA upload.** Arduino IDE: **Tools > Port**, pick the network port `gh-node-a at <ip>` (or
 `gh-node-b`), then Upload; it asks for the OTA password. The node publishes `{"online":false}`,
