@@ -76,11 +76,12 @@ def lighting_request(light: ParamState, band: Band, in_photoperiod: bool, lights
 
 
 def fertigation_gate(soil: ParamState | None, ec: ParamState | None, bands: dict[str, Band]) -> tuple[bool, str | None]:
-    """§3.5 rule 4: no fertigation when soil is at/above its upper bound or EC at/above the stage max."""
+    """§3.5 rule 4: no fertigation when soil is at/above its upper bound or EC at/above the stage max.
+    The code names the cause that applied (14 Dec 2026): FERTIGATION_GATED_SOIL or FERTIGATION_GATED_EC."""
     if soil is not None and soil.value is not None and "soil_moisture" in bands and soil.value >= bands["soil_moisture"].hi:
-        return False, f"FERTIGATION_GATED: soil moisture {fmt(soil.value)}% at or above {fmt(bands['soil_moisture'].hi)}%"
+        return False, f"FERTIGATION_GATED_SOIL: soil moisture {fmt(soil.value)}% at or above {fmt(bands['soil_moisture'].hi)}%"
     if ec is not None and ec.value is not None and "ec" in bands and ec.value >= bands["ec"].hi:
-        return False, f"FERTIGATION_GATED: EC {ec.value:.2f} at or above {bands['ec'].hi:.2f} mS/cm"
+        return False, f"FERTIGATION_GATED_EC: EC {ec.value:.2f} at or above {bands['ec'].hi:.2f} mS/cm"
     return True, None
 
 

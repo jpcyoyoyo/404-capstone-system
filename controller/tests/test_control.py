@@ -246,6 +246,8 @@ def test_fertigation_gated_when_soil_wet(engine, feed):
     feed.all(T0, soil_moisture=76)             # at/above growth max 75
     r = engine.command(CommandIn("c-dose", "doser", "DOSE", T0, "admin", target_g=20), T0)
     assert r.status == "REJECTED" and r.reason == "FERTIGATION_GATED"
+    # only the cause that applied is named (A6 note, fixed 14 Dec 2026)
+    assert "soil is already wet" in r.message and "EC" not in r.message.split("(")[0]
     feed.all(T0, soil_moisture=65)
     r = engine.command(CommandIn("c-dose2", "doser", "DOSE", T0, "admin", target_g=20), T0)
     assert r.status == "ACCEPTED" and r.dose_g == 20

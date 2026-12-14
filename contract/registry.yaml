@@ -159,7 +159,10 @@ sensors:
   # samples: each reading is the median of a burst of quick ADC samples (about 1 s at 0.04 s spacing),
   # because the pH probe picks up noise (CAP A15, 15 Nov 2026).
   - { id: ph_01,     type: ph,                zone: 0, host: pi, device: ads1115@0x48, channel: A0, divider: 2.0, calibration: two_point, interval_s: 300, samples: 25 }
-  - { id: ec_01,     type: ec,                zone: 0, host: pi, device: ads1115@0x48, channel: A1, calibration: two_point, interval_s: 300 }
+  # full_scale (A6 E3, 7 Nov; set 14 Dec 2026): the TDS board's output stops rising at about
+  # 1.04-1.05 V, so a raw reading at or above 1.00 V is out of range, stored INVALID, never a value
+  # the fertigation gate or the charts trust.
+  - { id: ec_01,     type: ec,                zone: 0, host: pi, device: ads1115@0x48, channel: A1, calibration: two_point, interval_s: 300, full_scale: 1.0 }
   - { id: wtemp_01,  type: water_temperature, zone: 0, host: pi, device: ds18b20, pin: GPIO18, interval_s: 60 }
   # CONFLICT 6: on the Pi 5, GPIO4/5 is UART2 (uart2-pi5) → /dev/ttyAMA2. Verify on the Pi.
   - { id: level_01,  type: water_level,       zone: 0, host: pi, device: ultrasonic_uart, port: /dev/ttyAMA2, tank_depth_cm: 60, blind_zone_cm: 25, interval_s: 60 }
@@ -183,13 +186,16 @@ actuators:
   - { id: servo_main,      name: Main ball valve,      kind: servo, pca9685_channel: 0, group: irrigation, water: true, open_pulse_us: 2000, closed_pulse_us: 1000 }
   - { id: servo_diverter,  name: Diverter ball valve,  kind: servo, pca9685_channel: 1, group: irrigation, water: true, open_pulse_us: 2000, closed_pulse_us: 1000, manual_only: true }
   - { id: fan_exhaust,     name: Exhaust fan,          kind: relay, channel: IN7, group: climate, min_on_s: 60, min_off_s: 60, installed: false }
-  # CONFLICT 3: no pin for the lighting SSR in any document. GPIO16 proposed.
-  - { id: lights,          name: Grow lights,          kind: ssr,   pin: GPIO16, group: climate, min_on_s: 300, min_off_s: 300 }
+  # Grow lights: SSR #1 (AC side) switched through relay IN6's NO contact (design change 11 Dec 2026,
+  # claude/Design_Change_Isolated_Load_Ground.md: the Pi's ground and the 12 V load ground are kept
+  # apart, so no Pi GPIO drives the SSR directly). Was kind: ssr on GPIO16 until 14 Dec 2026. Pull
+  # this to the Pi on the day SSR #1 is moved from the IN6 NC stopgap to IN6 NO (ENC-MAIN EC-2G step 7).
+  - { id: lights,          name: Grow lights,          kind: relay, channel: IN6, group: climate, min_on_s: 300, min_off_s: 300 }
   # 12 V peristaltic pump on relay IN8. It only ever runs inside a weighed dose (pulse, settle,
   # weigh); ON/OFF commands cannot start it. no_flow_s: pump run time with no weight loss before
   # the dose is aborted as NO_FLOW (empty bottle, kinked or air-locked tube).
   - { id: doser,           name: Dosing pump,          kind: dosing_pump, channel: IN8, pulse_s: 2.0, settle_s: 1.0, no_flow_s: 15, group: fertigation }
-  # Both enclosure fans in parallel on IN5. IN6 is spare: the fallback for the lights SSR (B5).
+  # Both enclosure fans in parallel on IN5. (IN6 now carries the lights, above.)
   - { id: fan_enclosure,   name: Enclosure fans,       kind: relay, channel: IN5, group: enclosure, installed: false }
 
 # Virtual actuator the app can command as one unit: opens the valve for the

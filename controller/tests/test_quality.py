@@ -54,3 +54,40 @@ def test_sensor_without_full_scale_unchanged(reg):
     assert "full_scale" not in sd.extra
     v, q = quality.evaluate(sd, 25.0, True, None, T0, T0 - timedelta(hours=1))
     assert (v, q) == (25.0, "VALID")
+
+
+# ── EC ceiling (A6 E3, 7 Nov; fixed 14 Dec 2026) ─────────────────────────────
+EC_CAL = {"slope": 2.0, "intercept": 0.0, "kind": "ec", "compensate": False}
+
+
+def ec(reg, raw):
+    return quality.evaluate(reg.sensor("ec_01"), raw, True, EC_CAL, T0, T0 - timedelta(seconds=600))
+
+
+def test_ec_at_the_boards_ceiling_is_invalid(reg):
+    # the TDS board's output stops rising at about 1.04-1.05 V
+    assert ec(reg, 1.0) == (None, "INVALID")
+    assert ec(reg, 1.045) == (None, "INVALID")
+
+
+def test_ec_below_the_ceiling_is_valid(reg):
+    assert ec(reg, 0.55) == (1.1, "VALID")
+
+
+# ── N5 (13 Dec 2026): soil counts outside a probe's calibrated dry-wet range ──────────────────
+SOIL_CAL = {"dry": 21800, "wet": 7800}       # span 14,000 counts
+
+
+def soil(reg, raw):
+    return quality.evaluate(reg.sensor("soil_z1_01"), raw, True, SOIL_CAL, T0, T0 - timedelta(seconds=600))
+
+
+def test_soil_a_little_past_dry_or_wet_is_clamped_valid(reg):
+    assert soil(reg, 22500) == (0.0, "VALID")      # within a quarter span past dry
+    assert soil(reg, 7000) == (100.0, "VALID")     # within a quarter span past wet
+
+
+def test_soil_far_outside_the_range_is_invalid(reg):
+    # values seen on Node B on 13 Dec: -1, 0, -32768, -7296, 25472 counts
+    for raw in (-1, 0, -32768, -7296, 25472, 300):
+        assert soil(reg, raw) == (None, "INVALID"), raw

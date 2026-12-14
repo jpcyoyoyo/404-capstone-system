@@ -24,7 +24,8 @@ const PARAM_USE: Record<string, string> = {
   light: 'Grow lights on during the photoperiod when below min.',
   co2: 'Below min the exhaust fan stays off to keep CO₂ in.',
   ph: 'Alerts only; fertigation dosing is manual in the study period.',
-  ec: 'EC probe not installed — kept for later.',
+  // EC probe installed and calibrated 7 Nov 2026 (A6); the old "not installed" note removed 14 Dec 2026.
+  ec: 'A fertilizer dose is held back at or above max. Automatic dosing below min is turned off for the study period; doses are started by hand.',
 };
 
 const Schedules: React.FC = () => {

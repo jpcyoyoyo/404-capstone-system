@@ -20,6 +20,9 @@ REASON_TEXT = {
     "PUMP_BUSY": "another irrigation circuit is running; only one circuit runs at a time",
     "DOSING": "a fertilizer dose is already running",
     "FERTIGATION_GATED": "fertilizer is held back because the soil is already wet or the EC is already high",
+    # Since 14 Dec 2026 a refused dose names the one cause that applied (A6 note, 7 Nov).
+    "FERTIGATION_GATED_SOIL": "fertilizer is held back because the soil is already wet",
+    "FERTIGATION_GATED_EC": "fertilizer is held back because the EC is already high",
     "STOCK_LOW": "there is not enough stock solution in the bottle for that dose. Mix a new batch",
     "BAD_ACTION": "that action does not apply to this device",
     "BAD_TARGET": "the dose must be more than 0 g and at most 200 g",

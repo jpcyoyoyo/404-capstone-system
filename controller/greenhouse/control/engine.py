@@ -490,8 +490,9 @@ class ControlEngine:
                 return CommandResult("REJECTED", "DOSING", M.refusal(adef.name, "DOSE", "DOSING"))
             ok, why = fertigation_gate(params.get("soil_moisture"), params.get("ec"), self.bands)
             if not ok:
-                reason, _, msg = (why or "FERTIGATION_GATED").partition(": ")
-                return CommandResult("REJECTED", reason, M.refusal(adef.name, "DOSE", reason, detail=msg or None))
+                # The reason stays FERTIGATION_GATED; the sentence names only the cause that applied.
+                cause, _, msg = (why or "FERTIGATION_GATED").partition(": ")
+                return CommandResult("REJECTED", "FERTIGATION_GATED", M.refusal(adef.name, "DOSE", cause, detail=msg or None))
             ok, reason, msg = self._stock_check(eff, g)
             if not ok:
                 return CommandResult("REJECTED", reason, M.refusal(adef.name, "DOSE", reason, detail=msg))

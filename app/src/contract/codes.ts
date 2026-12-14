@@ -14,6 +14,8 @@ export const REASON_TEXT: Record<string, string> = {
   NO_OPEN_VALVE: 'No irrigation valve is open. Use Water now, which opens a valve before starting the pump.',
   DOSING: 'A fertilizer dose is already running.',
   FERTIGATION_GATED: 'Fertilizer is held back because the soil is already wet or the EC is already high.',
+  FERTIGATION_GATED_SOIL: 'Fertilizer is held back because the soil is already wet.',
+  FERTIGATION_GATED_EC: 'Fertilizer is held back because the EC is already high.',
   BAD_ACTION: 'That action does not apply to this device.',
   BAD_TARGET: 'The dose must be more than 0 g and at most 200 g.',
   UNKNOWN_ACTUATOR: 'The controller does not know this device.',
@@ -89,6 +91,7 @@ const CODE_WORDS: Record<string, string> = {
   MIN_OFF_TIME: 'minimum off time', MIN_ON_TIME: 'minimum on time', COOLDOWN: 'cooling down after a long run',
   DAILY_CAP: 'run-time limit for today reached', MAX_RUN_EXCEEDED: 'maximum run time reached', PUMP_BUSY: 'another circuit is running',
   NO_OPEN_VALVE: 'no valve open', DOSING: 'a dose is running', FERTIGATION_GATED: 'fertilizer held back (soil wet or EC high)',
+  FERTIGATION_GATED_SOIL: 'fertilizer held back (soil already wet)', FERTIGATION_GATED_EC: 'fertilizer held back (EC already high)',
   MANUAL_OVERRIDE: 'manual command', ESTOP: 'emergency stop', EXPIRED: 'command arrived too late',
   CONTROLLER_TIMEOUT: 'control service did not answer', ACTUATOR_FAULT: 'output failed',
 };

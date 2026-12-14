@@ -401,7 +401,7 @@ export const REGISTRY_META: GreenhouseMeta = {
       "id": "lights",
       "name": "Grow lights",
       "group": "climate",
-      "kind": "ssr",
+      "kind": "relay",
       "installed": true,
       "water": false,
       "manual_only": false,
