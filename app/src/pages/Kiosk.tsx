@@ -32,6 +32,7 @@ import { fmtTime, timeAgo, untilText } from '../components/format';
 import { scheduleLine } from '../providers/stageSchedule';
 import { FlashBox, LiveValue } from '../components/motion';
 import KioskNetwork from '../components/KioskNetwork';
+import DragScroll from '../components/DragScroll';
 import OnScreenKeyboard from '../components/OnScreenKeyboard';
 import KioskRail from '../components/KioskRail';
 import KioskSignIn from '../components/KioskSignIn';
@@ -290,6 +291,7 @@ const KioskView: React.FC<ViewProps> = ({ base, kioskApi, interactive = false, o
         admin={interactive && auth.isAdmin && auth.api ? { api: auth.api, name: auth.session?.user.name ?? '' } : null} />}
       {/* Signed in, KioskSessionGuard mounts the keyboard for every page. */}
       {!interactive && <OnScreenKeyboard />}
+      {!interactive && <DragScroll />}
     </div>
   );
 };

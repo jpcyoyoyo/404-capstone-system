@@ -12,8 +12,11 @@
  * Since 14 Dec 2026 (sign-in and controls on the display) it is mounted on every page while
  * someone is signed in on the display (components/KioskSessionGuard.tsx), Enter submits the form a
  * field is in, and number fields (minutes, grams, thresholds, calibration values) get a number pad.
+ * A press on a field that turns into a drag to scroll the page (components/DragScroll.tsx) closes
+ * the keyboard it opened.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { DRAG_SCROLL_EVENT } from './dragScrollEvent';
 import { isNumeric, numberText, numberValue } from './oskNumber';
 
 type Field = HTMLInputElement | HTMLTextAreaElement;
@@ -108,13 +111,21 @@ const OnScreenKeyboard: React.FC = () => {
       keyboardSeen.current = true;
       close();
     };
+    // The press on a field was the start of a drag to scroll the page (components/DragScroll.tsx):
+    // it was not meant to type there, so close what it opened.
+    const dragged = (e: Event) => {
+      const from = (e as CustomEvent).detail;
+      setField(f => (f && f === from ? null : f));
+    };
     document.addEventListener('pointerdown', down, true);
     document.addEventListener('focusin', focus, true);
     document.addEventListener('keydown', key, true);
+    window.addEventListener(DRAG_SCROLL_EVENT, dragged);
     return () => {
       document.removeEventListener('pointerdown', down, true);
       document.removeEventListener('focusin', focus, true);
       document.removeEventListener('keydown', key, true);
+      window.removeEventListener(DRAG_SCROLL_EVENT, dragged);
     };
   }, [close]);
 

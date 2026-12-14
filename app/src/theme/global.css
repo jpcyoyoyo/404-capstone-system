@@ -375,3 +375,5 @@ ion-back-button { --color: var(--sg-text); }
 html.sg-osk-open [data-testid="kiosk-network"] { align-items: flex-start !important; padding-top: 1vh; }
 html.sg-osk-open [data-testid="kiosk-network"] > div { max-height: calc(100vh - var(--sg-osk-h, 260px) - 2vh) !important; }
 .sg-kiosk input { user-select: text; -webkit-user-select: text; }
+/* Display drag-to-scroll (components/DragScroll.tsx): no text selection while a drag scrolls. */
+html.sg-drag-scrolling, html.sg-drag-scrolling * { user-select: none !important; -webkit-user-select: none !important; }

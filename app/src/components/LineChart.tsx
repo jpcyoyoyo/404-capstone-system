@@ -317,7 +317,7 @@ const LineChart: React.FC<Props> = ({ layers, full, view, onViewChange, minSpan,
 
   return (
     <div>
-      <div ref={box} style={{ position: 'relative', touchAction: 'pan-y', userSelect: 'none', WebkitUserSelect: 'none', cursor: zoomed ? 'grab' : 'crosshair' }}
+      <div ref={box} data-drag-scroll="y" style={{ position: 'relative', touchAction: 'pan-y', userSelect: 'none', WebkitUserSelect: 'none', cursor: zoomed ? 'grab' : 'crosshair' }}
         onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onPointerLeave={onLeave}
         onContextMenu={e => e.preventDefault()}>
         {empty ? (

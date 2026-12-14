@@ -3,7 +3,8 @@
  * - counts any touch, key, mouse or typed input as activity (components/kioskIdle.ts);
  * - 30 s before the 5-minute idle limit, covers the screen with a warning (a tap anywhere stays);
  * - at the limit, or on "Sign out now", returns to the wall display and signs out;
- * - mounts the on-screen keyboard for every page (the display's touch panel, CAP P11).
+ * - mounts the on-screen keyboard for every page (the display's touch panel, CAP P11);
+ * - mounts drag-to-scroll (components/DragScroll.tsx): the panel can reach the browser as a mouse.
  * Renders nothing for a phone or desktop sign-in.
  */
 import React, { useEffect, useState } from 'react';
@@ -11,6 +12,7 @@ import { IonIcon } from '@ionic/react';
 import { timeOutline } from 'ionicons/icons';
 import { useAuth } from '../contexts/AuthContext';
 import { KIOSK_WARN_MS, kioskIdleLeft, touchKiosk } from './kioskIdle';
+import DragScroll from './DragScroll';
 import OnScreenKeyboard from './OnScreenKeyboard';
 import { useKioskSignOut } from './useKioskSignOut';
 
@@ -35,6 +37,7 @@ const KioskSessionGuard: React.FC = () => {
   return (
     <>
       <OnScreenKeyboard />
+      <DragScroll />
       {left > 0 && left <= KIOSK_WARN_MS && (
         <div data-testid="kiosk-idle-warning" role="alertdialog" aria-label="Signing out soon"
           onPointerDown={() => { touchKiosk(); setLeft(kioskIdleLeft()); }}

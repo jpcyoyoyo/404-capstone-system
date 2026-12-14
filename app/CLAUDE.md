@@ -96,7 +96,12 @@ ConnectionProvider   which backend: live (controller addresses tried in order, t
   `pages/MainTabs.tsx` shows `components/KioskRail.tsx` instead of SideNav and the tab bar at any width,
   the phone's Overview and More redirect to the wall display (`kioskHome()`, which keeps `?demo=1`),
   and `components/KioskSessionGuard.tsx` mounts the on-screen keyboard and signs out after 5 minutes
-  untouched (`components/kioskIdle.ts`, 30 s warning). Sign out goes through `useKioskSignOut()` (to the
+  untouched (`components/kioskIdle.ts`, 30 s warning). The display's touch panel can reach Chromium as a mouse, so
+  on the display (wall view and signed in) `components/DragScroll.tsx` turns a mouse-type drag into
+  scrolling with a glide after a flick; a drag does not tap what it ends on, and one that starts on a
+  field closes the keyboard that press opened. Parts with their own drag opt out with
+  `data-no-drag-scroll` (sliders, toggles, pill rows and the keyboard already do); a history chart is
+  `data-drag-scroll="y"` (up and down scrolls the page, sideways moves the zoomed chart). Sign out goes through `useKioskSignOut()` (to the
   display first, then logout). Pages need no kiosk-specific code: same `useCommand().blocked` rules.
 
 ## Routes
