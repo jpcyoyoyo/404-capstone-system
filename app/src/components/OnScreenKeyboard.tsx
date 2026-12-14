@@ -1,8 +1,11 @@
 /**
  * On-screen keyboard for the greenhouse display (/kiosk) when its touch panel is connected
- * (CAP P11). It opens when a text field is tapped, not when the field is reached with Tab from a
- * USB keyboard, and types into that field the way a key press would, so React's onChange and
- * onKeyDown run as usual. It closes with Done, when something other than a field or the keyboard
+ * (CAP P11). It opens when a text field is tapped, and types into that field the way a key press
+ * would, so React's onChange and onKeyDown run as usual.
+ *
+ * "Tapped" means any pointer until a real keyboard has been used on the page (14 Dec 2026): the
+ * Pi's touch panel can reach Chromium as a mouse (pointerType "mouse"), and then a touch-only rule
+ * never opened the keyboard. Once a key is pressed on a USB keyboard, only a finger or pen opens it. It closes with Done, when something other than a field or the keyboard
  * is tapped, when the field goes away (the panel closed or the sign-in finished), or as soon as a
  * key is pressed on a real keyboard. Nothing typed is kept or logged; password fields stay masked.
  *
@@ -79,26 +82,32 @@ const OnScreenKeyboard: React.FC = () => {
   const [draft, setDraft] = useState('');
   const box = useRef<HTMLDivElement>(null);
   const lastPointer = useRef<string>('mouse');
+  const keyboardSeen = useRef(false);   // a real keyboard has been used: a mouse click no longer opens it
   const lastShift = useRef(0);
 
   const close = useCallback(() => { setField(null); setLayer('lower'); }, []);
 
   useEffect(() => {
     // Which kind of pointer touched last, and whether it touched the keyboard, a field or elsewhere.
+    const opens = () => lastPointer.current === 'touch' || lastPointer.current === 'pen' || !keyboardSeen.current;
     const down = (e: PointerEvent) => {
       lastPointer.current = e.pointerType || 'mouse';
       const t = e.target as Node | null;
       if (box.current && t && box.current.contains(t)) return;
       if (t instanceof Element && t.closest('[data-osk-keep]')) return;   // e.g. a password's show / hide
-      if (isTypable(t)) { if (lastPointer.current === 'touch' || lastPointer.current === 'pen') setField(t); return; }
+      if (isTypable(t)) { if (opens()) setField(t); return; }
       close();
     };
-    // A field focused right after a touch (a tap on its label, or the page focusing it) opens it too.
+    // A field focused right after a tap (on its label, or the page focusing it) opens it too.
     const focus = (e: FocusEvent) => {
-      if (isTypable(e.target) && (lastPointer.current === 'touch' || lastPointer.current === 'pen')) setField(e.target);
+      if (isTypable(e.target) && opens()) setField(e.target);
     };
     // A real keyboard is in use: get out of the way (but not for the Enter this keyboard sends).
-    const key = (e: KeyboardEvent) => { if (!(e as KeyboardEvent & Record<string, unknown>)[FROM_OSK]) close(); };
+    const key = (e: KeyboardEvent) => {
+      if ((e as KeyboardEvent & Record<string, unknown>)[FROM_OSK]) return;
+      keyboardSeen.current = true;
+      close();
+    };
     document.addEventListener('pointerdown', down, true);
     document.addEventListener('focusin', focus, true);
     document.addEventListener('keydown', key, true);

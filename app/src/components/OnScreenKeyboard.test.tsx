@@ -28,10 +28,24 @@ const Form: React.FC<{ onEnter?: () => void }> = ({ onEnter }) => {
 };
 
 describe('OnScreenKeyboard', () => {
-  it('opens on a tap in a field, not on a mouse click', () => {
+  it('opens on a tap in a field, also when the touch panel reaches the browser as a mouse', () => {
     render(<Form />);
     const email = screen.getByLabelText('Email');
+    pointer('pointerdown', email, 'touch');
+    expect(screen.getByTestId('osk')).toBeInTheDocument();
+    pointer('pointerdown', screen.getByTestId('elsewhere'), 'touch');
+    expect(screen.queryByTestId('osk')).toBeNull();
+    pointer('pointerdown', email, 'mouse');          // the Pi's panel on 14 Dec 2026
+    expect(screen.getByTestId('osk')).toBeInTheDocument();
+  });
+
+  it('after a real key press a mouse click no longer opens it, a finger still does', () => {
+    render(<Form />);
+    const email = screen.getByLabelText('Email');
+    act(() => { email.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true })); });
     pointer('pointerdown', email, 'mouse');
+    expect(screen.queryByTestId('osk')).toBeNull();
+    act(() => { email.dispatchEvent(new FocusEvent('focusin', { bubbles: true })); });
     expect(screen.queryByTestId('osk')).toBeNull();
     pointer('pointerdown', email, 'touch');
     expect(screen.getByTestId('osk')).toBeInTheDocument();
