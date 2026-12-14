@@ -113,10 +113,21 @@ Node MQTT passwords are in `/etc/greenhouse/node-credentials.txt`.
 ## Kiosk
 
 The Pi's screen shows `http://localhost:8000/kiosk` in Chromium kiosk mode
-(`deploy/kiosk/kiosk.sh`, started from the desktop autostart). It is read-only and needs no
-sign-in: the API only issues the display token to requests from the Pi itself, or to anyone with
-`GH_KIOSK_TOKEN` (`/kiosk?token=…`), so a laptop or TV on the network can show it too.
+(`deploy/kiosk/kiosk.sh`, started from the desktop autostart). Signed out it is read-only and
+needs no sign-in: the API only issues the display token to requests from the Pi itself, or to anyone
+with `GH_KIOSK_TOKEN` (`/kiosk?token=…`), so a laptop or TV on the network can show it too.
 `/kiosk?demo=1` shows the simulation.
+
+**Sign-in on the display (14 Dec 2026).** The **Sign in** chip at the top right opens a sign-in panel
+(the same accounts as the phone app; on the touch panel the fields type through the on-screen
+keyboard). Signed in, the wall display stays the Home page and a touch menu appears on the left with
+the phone app's pages: Live, Controls, Nutrients, Alerts, Thresholds, Records, Calibration, Settings.
+A tile opens that reading, a device opens Controls, an alert opens it. The rules are the phone's:
+viewers see but cannot control, water moves only after a duration and a confirmation, safety locks
+disable buttons. The sign-in is kept in the page's memory only (a reload or reboot ends it) and ends
+by itself after 5 minutes untouched, with a 30-second warning. The Activity log marks it "on the
+greenhouse display". Five wrong passwords for one account from one device pause sign-in there for
+5 minutes (phones and other accounts are not affected).
 
 With a USB keyboard and mouse plugged into the Pi, press **N** (or click the network chip at the
 top right) to open the Network panel: connection status, Wi-Fi networks in range, and the cloud

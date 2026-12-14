@@ -1,7 +1,7 @@
 /**
- * Network panel on the greenhouse display (/kiosk). The display has no touch input in its
- * enclosure, so this is used with a USB keyboard and mouse plugged into the controller:
- * press N (or click the network chip) to open, Esc to close.
+ * Network panel on the greenhouse display (/kiosk). Opened by a tap on the network chip when the
+ * screen's touch panel is connected (CAP P11; fields then type through the on-screen keyboard),
+ * or with a USB keyboard and mouse plugged into the controller: N opens, Esc closes.
  *
  * Anyone at the display can see the connection status. Changing the Wi-Fi or the cloud server
  * needs an administrator to sign in on the panel; that session lives only in this page's memory
@@ -21,12 +21,16 @@ const IDLE_MS = 5 * 60_000;
 
 const bars = (sig: number) => (sig >= 70 ? '▂▄▆█' : sig >= 50 ? '▂▄▆' : sig >= 30 ? '▂▄' : '▂');
 
-interface Props { base: string | null; kioskApi: ApiClient | null; onClose: () => void }
+interface Props {
+  base: string | null; kioskApi: ApiClient | null; onClose: () => void;
+  /** An administrator already signed in on the display (14 Dec 2026): no second sign-in here. */
+  admin?: { api: ApiClient; name: string } | null;
+}
 
-const KioskNetwork: React.FC<Props> = ({ base, kioskApi, onClose }) => {
+const KioskNetwork: React.FC<Props> = ({ base, kioskApi, onClose, admin: signedInAdmin = null }) => {
   const [net, setNet] = useState<NetworkStatus | null>(null);
   const [netErr, setNetErr] = useState<string | null>(null);
-  const [admin, setAdmin] = useState<{ api: ApiClient; name: string } | null>(null);
+  const [admin, setAdmin] = useState<{ api: ApiClient; name: string } | null>(signedInAdmin);
   const [login, setLogin] = useState({ email: '', password: '' });
   const [loginErr, setLoginErr] = useState<string | null>(null);
   const [tab, setTab] = useState<'wifi' | 'cloud'>('wifi');
@@ -44,13 +48,16 @@ const KioskNetwork: React.FC<Props> = ({ base, kioskApi, onClose }) => {
   }, [reader]);
   useEffect(() => { loadNet(); const id = setInterval(loadNet, 10_000); return () => clearInterval(id); }, [loadNet]);
 
-  // Keyboard: Esc closes. Any input keeps the admin session alive; 5 min idle signs out.
+  // Keyboard: Esc closes. Any input (key, mouse, a finger, the on-screen keyboard) keeps the admin
+  // session alive; 5 min idle signs out.
   useEffect(() => {
-    const touch = () => { lastInput.current = Date.now(); };
-    const key = (e: KeyboardEvent) => { touch(); if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', key); window.addEventListener('mousemove', touch); window.addEventListener('mousedown', touch);
+    const active = () => { lastInput.current = Date.now(); };
+    const key = (e: KeyboardEvent) => { active(); if (e.key === 'Escape') onClose(); };
+    const events = ['pointerdown', 'pointermove', 'input'] as const;
+    window.addEventListener('keydown', key);
+    events.forEach(ev => window.addEventListener(ev, active, true));
     const idle = setInterval(() => { if (Date.now() - lastInput.current > IDLE_MS) { setAdmin(null); onClose(); } }, 15_000);
-    return () => { window.removeEventListener('keydown', key); window.removeEventListener('mousemove', touch); window.removeEventListener('mousedown', touch); clearInterval(idle); };
+    return () => { window.removeEventListener('keydown', key); events.forEach(ev => window.removeEventListener(ev, active, true)); clearInterval(idle); };
   }, [onClose]);
 
   const signIn = async () => {
@@ -89,7 +96,7 @@ const KioskNetwork: React.FC<Props> = ({ base, kioskApi, onClose }) => {
 
   const fs = (n: number) => `clamp(${n}px, ${(n / 10.24).toFixed(2)}vw, ${Math.round(n * 1.8)}px)`;
   const input: React.CSSProperties = {
-    width: '100%', background: 'var(--sg-elevated)', border: '1px solid var(--sg-border)', borderRadius: 8, padding: '8px 10px',
+    width: '100%', background: 'var(--sg-elevated)', border: '1px solid var(--sg-border)', borderRadius: 8, padding: '10px 12px', minHeight: 44,
     color: 'var(--sg-text)', fontSize: fs(14), fontFamily: 'inherit', outline: 'none', marginBottom: 8,
   };
   const row = (k: string, v: React.ReactNode) => (
@@ -107,8 +114,8 @@ const KioskNetwork: React.FC<Props> = ({ base, kioskApi, onClose }) => {
           <div style={{ fontSize: fs(20), fontWeight: 800, color: 'var(--sg-text)' }}>Network and cloud</div>
           <div className="sg-row sg-gap-8">
             {admin && <span style={{ fontSize: fs(12), color: 'var(--sg-muted)' }}>Signed in: {admin.name}</span>}
-            {admin && <IonButton size="small" fill="outline" color="medium" onClick={() => setAdmin(null)}>Sign out</IonButton>}
-            <IonButton size="small" onClick={onClose}>Close (Esc)</IonButton>
+            {admin && <IonButton fill="outline" color="medium" onClick={() => setAdmin(null)}>Sign out</IonButton>}
+            <IonButton onClick={onClose}>Close</IonButton>
           </div>
         </div>
 
@@ -167,14 +174,14 @@ const KioskNetwork: React.FC<Props> = ({ base, kioskApi, onClose }) => {
                   {tab === 'wifi' && (
                     <>
                       <div className="sg-row-between" style={{ marginBottom: 6 }}>
-                        <span style={{ fontSize: fs(12), color: 'var(--sg-muted)' }}>Networks in range — click one to fill in its name</span>
+                        <span style={{ fontSize: fs(12), color: 'var(--sg-muted)' }}>Networks in range — tap or click one to fill in its name</span>
                         <IonButton size="small" fill="clear" disabled={!!busy} onClick={doScan}>{busy === 'scan' ? 'Scanning…' : 'Scan again'}</IonButton>
                       </div>
                       <div style={{ maxHeight: '22vh', overflow: 'auto', border: '1px solid var(--sg-border)', borderRadius: 8, marginBottom: 10 }}>
                         {scan === null && <div style={{ padding: 8 }}><IonSpinner name="dots" /></div>}
                         {scan?.map(n => (
                           <div key={n.ssid} onClick={() => setForm(f => ({ ...f, ssid: n.ssid }))} className="sg-row-between"
-                            style={{ padding: '6px 10px', cursor: 'pointer', background: form.ssid === n.ssid ? 'rgba(34,197,94,0.12)' : undefined, borderBottom: '1px solid var(--sg-border)' }}>
+                            style={{ padding: '10px 12px', minHeight: 44, cursor: 'pointer', background: form.ssid === n.ssid ? 'rgba(34,197,94,0.12)' : undefined, borderBottom: '1px solid var(--sg-border)' }}>
                             <span style={{ fontSize: fs(13), color: 'var(--sg-text)', fontWeight: n.in_use ? 700 : 500 }}>{n.ssid}{n.in_use ? ' · connected' : ''}</span>
                             <span style={{ fontSize: fs(12), color: 'var(--sg-muted)' }}>{n.security === 'open' ? 'open' : '🔒'} <span style={{ color: '#22c55e' }}>{bars(n.signal)}</span></span>
                           </div>
@@ -184,7 +191,7 @@ const KioskNetwork: React.FC<Props> = ({ base, kioskApi, onClose }) => {
                       <div style={{ position: 'relative' }}>
                         <input aria-label="Wi-Fi password" style={{ ...input, paddingRight: 60 }} placeholder="Wi-Fi password (empty for an open network)" type={showPw ? 'text' : 'password'}
                           autoComplete="off" value={form.password} onChange={e => setForm(f => ({ ...f, password: e.target.value }))} />
-                        <span onClick={() => setShowPw(x => !x)} style={{ position: 'absolute', right: 10, top: 9, fontSize: fs(11), color: 'var(--sg-muted)', cursor: 'pointer' }}>{showPw ? 'hide' : 'show'}</span>
+                        <span data-osk-keep onClick={() => setShowPw(x => !x)} style={{ position: 'absolute', right: 4, top: 2, padding: '10px 10px', fontSize: fs(12), color: 'var(--sg-muted)', cursor: 'pointer' }}>{showPw ? 'hide' : 'show'}</span>
                       </div>
                       <div style={{ fontSize: fs(12), color: 'var(--sg-muted)', marginBottom: 4 }}>Save as</div>
                       <div className="sg-row sg-gap-8" style={{ marginBottom: 10 }}>
@@ -225,7 +232,7 @@ const KioskNetwork: React.FC<Props> = ({ base, kioskApi, onClose }) => {
           </div>
         )}
         <div style={{ fontSize: fs(11), color: 'var(--sg-dim)', marginTop: 10 }}>
-          Keyboard: N opens this panel · Esc closes it · Tab moves between fields · Enter signs in.
+          Touch: tap a field for the on-screen keyboard; Done closes it. Keyboard: N opens this panel · Esc closes it · Tab moves between fields · Enter signs in.
         </div>
       </div>
     </div>

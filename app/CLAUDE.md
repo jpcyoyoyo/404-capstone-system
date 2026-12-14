@@ -1,8 +1,8 @@
 # CLAUDE.md — app/
 
 SmartGreenhouse app (Ionic React 8 + React 19 + Capacitor 8). One build serves three places:
-the Android APK, any browser on the greenhouse network, and the read-only `/kiosk` wall display
-on the Pi. See `../README.md` for running the whole system and `../contract/README.md` for the
+the Android APK, any browser on the greenhouse network, and the `/kiosk` wall display on the Pi
+(read-only until someone signs in on it). See `../README.md` for running the whole system and `../contract/README.md` for the
 shared data contract.
 
 ## Data flow
@@ -88,13 +88,24 @@ ConnectionProvider   which backend: live (controller addresses tried in order, t
   component inside another component's body: it remounts on every render and replays its animations.
 - Don't render `false`/`null` directly inside `IonRouterOutlet` (it crashes the outlet); route
   always, gate inside the page.
+- Sign-in on the greenhouse display (14 Dec 2026): the kiosk's Sign in chip opens
+  `components/KioskSignIn.tsx`; `login(email, pw, { base, demo })` makes a *kiosk session* in
+  `AuthContext` (memory only, never in localStorage; its own address and demo/live mode, which
+  `GreenhouseProvider` follows through `useAuth().mode`; tokens marked via=display). While it lasts,
+  `pages/MainTabs.tsx` shows `components/KioskRail.tsx` instead of SideNav and the tab bar at any width,
+  the phone's Overview and More redirect to the wall display (`kioskHome()`, which keeps `?demo=1`),
+  and `components/KioskSessionGuard.tsx` mounts the on-screen keyboard and signs out after 5 minutes
+  untouched (`components/kioskIdle.ts`, 30 s warning). Sign out goes through `useKioskSignOut()` (to the
+  display first, then logout). Pages need no kiosk-specific code: same `useCommand().blocked` rules.
 
 ## Routes
 
 The same routes on every screen size; on desktop SideNav lists them instead of the tab bar and More.
 
-`/login`, `/quick-setup`, `/kiosk` (no sign-in; `?demo=1`, `?token=`, `?api=`; N opens the Network panel,
-whose Wi-Fi and cloud set-up need an administrator sign-in held in memory only), and under `/tabs`:
+`/login`, `/quick-setup`, `/kiosk` (no sign-in needed; `?demo=1`, `?token=`, `?api=`; N or a tap on the network chip
+opens the Network panel, whose Wi-Fi and cloud set-up need an administrator sign-in held in memory only;
+with the display's touch panel connected, a tapped field opens `components/OnScreenKeyboard.tsx` (CAP P11),
+with a number pad for number fields), and under `/tabs`:
 dashboard, live-monitor, live-monitor/metric/:id, controls, fertigation, schedules (thresholds),
 records, alerts, alert-detail/:id, calibration, settings, app-settings, profile, more, energy
 (hidden unless `capabilities.energy`).

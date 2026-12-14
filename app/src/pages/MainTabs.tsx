@@ -2,7 +2,7 @@ import React from 'react';
 import {
   IonTabs, IonTabBar, IonTabButton, IonIcon, IonLabel, IonRouterOutlet, IonBadge,
 } from '@ionic/react';
-import { Route, Redirect } from 'react-router-dom';
+import { Route, Redirect, RouteComponentProps } from 'react-router-dom';
 import {
   gridOutline, pulseOutline, optionsOutline, waterOutline, ellipsisHorizontalOutline,
 } from 'ionicons/icons';
@@ -24,19 +24,28 @@ import More         from './More';
 import Calibration  from './Calibration';
 import { useGreenhouse } from '../providers/GreenhouseProvider';
 import SideNav from '../components/SideNav';
+import KioskRail from '../components/KioskRail';
+import { useAuth } from '../contexts/AuthContext';
+import { kioskHome } from '../components/kioskIdle';
+
+/** On the greenhouse display the wall display is Home: the phone's Overview and More open it instead. */
+const homeOr = (C: React.ComponentType<RouteComponentProps>, kiosk: boolean) =>
+  (p: RouteComponentProps) => (kiosk ? <Redirect to={kioskHome()} /> : <C {...p} />);
 
 const MainTabs: React.FC = () => {
   const { unackedCount } = useGreenhouse();
+  const { isKiosk } = useAuth();
 
   // Phones: bottom tab bar. From 992px wide (a desktop browser) the tab bar is hidden and SideNav
   // is shown beside the pages instead (theme/layout.css); the routes are the same either way.
+  // Signed in on the greenhouse display: KioskRail at any width, no tab bar (14 Dec 2026).
   return (
-    <div className="ion-page sg-shell">
-    <SideNav />
+    <div className={`ion-page sg-shell${isKiosk ? ' sg-kiosk-shell' : ''}`}>
+    {isKiosk ? <KioskRail /> : <SideNav />}
     <div className="sg-shell-main">
     <IonTabs>
       <IonRouterOutlet>
-        <Route exact path="/tabs/dashboard"              component={Dashboard} />
+        <Route exact path="/tabs/dashboard"              render={homeOr(Dashboard, isKiosk)} />
         <Route exact path="/tabs/live-monitor"           component={LiveMonitor} />
         <Route exact path="/tabs/live-monitor/metric/:id" component={MetricDetail} />
         <Route exact path="/tabs/schedules"              component={Schedules} />
@@ -50,9 +59,9 @@ const MainTabs: React.FC = () => {
         <Route exact path="/tabs/settings"               component={Settings} />
         <Route exact path="/tabs/profile"               component={Profile} />
         <Route exact path="/tabs/app-settings"          component={AppSettings} />
-        <Route exact path="/tabs/more"                  component={More} />
+        <Route exact path="/tabs/more"                  render={homeOr(More, isKiosk)} />
         <Route exact path="/tabs">
-          <Redirect to="/tabs/dashboard" />
+          <Redirect to={isKiosk ? kioskHome() : '/tabs/dashboard'} />
         </Route>
       </IonRouterOutlet>
 

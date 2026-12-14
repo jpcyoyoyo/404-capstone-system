@@ -108,7 +108,7 @@ const CloudSetup: React.FC<{ fns: CloudFns; canEdit: boolean; large?: boolean; n
           <div style={{ position: 'relative' }}>
             <input aria-label="Sync token" style={{ ...input, paddingRight: 56 }} type={show ? 'text' : 'password'} autoComplete="off" value={token}
               placeholder={st?.token_set ? 'saved — type a new one to replace it' : ''} onChange={e => setToken(e.target.value)} />
-            <span onClick={() => setShow(x => !x)} style={{ position: 'absolute', right: 10, top: 8 * fs, fontSize: 11 * fs, color: 'var(--sg-muted)', cursor: 'pointer' }}>{show ? 'hide' : 'show'}</span>
+            <span data-osk-keep onClick={() => setShow(x => !x)} style={{ position: 'absolute', right: 10, top: 8 * fs, fontSize: 11 * fs, color: 'var(--sg-muted)', cursor: 'pointer' }}>{show ? 'hide' : 'show'}</span>
           </div>
           <div className="sg-row sg-gap-8" style={{ flexWrap: 'wrap' }}>
             <IonButton size={large ? 'default' : 'small'} fill="outline" disabled={!!busy || !url || (!token && !st?.token_set)} onClick={doTest}>

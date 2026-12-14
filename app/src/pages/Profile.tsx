@@ -3,6 +3,7 @@ import { IonPage, IonContent, IonButton } from '@ionic/react';
 import { useHistory } from 'react-router-dom';
 import PersistentHeader from '../components/PersistentHeader';
 import { useAuth } from '../contexts/AuthContext';
+import { kioskHome } from '../components/kioskIdle';
 import { useConnection } from '../contexts/ConnectionContext';
 import { useGreenhouse } from '../providers/GreenhouseProvider';
 import { fmtDateTime, initials } from '../components/format';
@@ -14,7 +15,8 @@ const input: React.CSSProperties = {
 
 const Profile: React.FC = () => {
   const history = useHistory();
-  const { session, logout, logoutEverywhere, changePassword } = useAuth();
+  const { session, logout, logoutEverywhere, changePassword, isKiosk } = useAuth();
+  const out = isKiosk ? kioskHome() : '/login';
   const conn = useConnection();
   const gh = useGreenhouse();
   const [confirm, setConfirm] = useState(false);
@@ -28,8 +30,8 @@ const Profile: React.FC = () => {
 
   const signOut = () => {
     if (!confirm) { setConfirm(true); return; }
+    history.replace(out);
     logout();
-    history.replace('/login');
   };
 
   const signOutAll = async () => {
@@ -38,7 +40,7 @@ const Profile: React.FC = () => {
     const r = await logoutEverywhere();
     setSigningOutAll(false);
     setConfirmAll(false);
-    if (r.ok) history.replace('/login');
+    if (r.ok) history.replace(out);
     else setAllMsg(r.error);
   };
 

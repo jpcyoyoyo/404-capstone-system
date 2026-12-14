@@ -11,6 +11,7 @@ import { AuthProvider } from './contexts/AuthContext';
 import { GreenhouseProvider } from './providers/GreenhouseProvider';
 import PrivateRoute from './components/PrivateRoute';
 import PushNavigator from './components/PushNavigator';
+import KioskSessionGuard from './components/KioskSessionGuard';
 
 /* Core CSS required for Ionic components to work properly */
 import '@ionic/react/css/core.css';
@@ -40,7 +41,8 @@ import './theme/layout.css';
 setupIonicReact();
 
 // Provider order: settings → which backend (live/demo, which address) → who is signed in →
-// the data provider for that backend. The kiosk route brings its own read-only live provider.
+// the data provider for that backend. The kiosk route brings its own read-only live provider
+// until someone signs in on the display; then it uses the signed-in one like every other page.
 const App: React.FC = () => (
   <AppSettingsProvider>
   <ConnectionProvider>
@@ -49,6 +51,7 @@ const App: React.FC = () => (
   <IonApp>
     <IonReactRouter>
       <PushNavigator />
+      <KioskSessionGuard />
       <IonRouterOutlet>
         <Route exact path="/login"       component={Login} />
         <Route exact path="/quick-setup" component={QuickSetup} />

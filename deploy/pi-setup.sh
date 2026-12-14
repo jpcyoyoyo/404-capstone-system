@@ -213,6 +213,13 @@ if [[ -n "$DESK_HOME" ]]; then
   systemctl daemon-reload
   systemctl enable --now greenhouse-session-watchdog.timer
 fi
+# People sign in on the display since 14 Dec 2026: the kiosk browser must never offer to save a
+# password (the display is shared). Chromium reads managed policies from either folder.
+for d in /etc/chromium/policies/managed /etc/chromium-browser/policies/managed; do
+  install -d -m 755 "$d"
+  install -m 644 "$REPO/deploy/kiosk/chromium-policy.json" "$d/greenhouse-kiosk.json"
+done
+echo "kiosk browser: password saving and autofill turned off"
 # A running kiosk keeps the old page in memory: close its browser so kiosk.sh reopens the new one
 if pkill -f -- "--kiosk .*localhost:8000/kiosk" 2>/dev/null; then echo "kiosk browser restarted (back in about 5 s)"; fi
 

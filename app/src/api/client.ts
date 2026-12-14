@@ -27,6 +27,13 @@ export function signInRefused(e: unknown): boolean {
   return e instanceof ApiError && (e.status === 401 || e.status === 403);
 }
 
+/** The error text for a refused sign-in: wrong password, the pause after too many wrong tries, or the network. */
+export function signInError(e: unknown): string {
+  if (e instanceof ApiError && e.status === 401) return 'Wrong email or password.';
+  if (e instanceof ApiError && e.status === 429) return e.message;
+  return e instanceof Error ? e.message : 'Sign-in failed.';
+}
+
 const TIMEOUT_MS = 12_000;
 
 async function fetchWithTimeout(url: string, init: RequestInit, ms = TIMEOUT_MS): Promise<Response> {
@@ -110,7 +117,10 @@ export class ApiClient {
   }
 
   // auth (no bearer needed)
-  login(email: string, password: string) { return this.request<TokenResponse>('POST', '/auth/login', { email, password }, false); }
+  /** `client: 'display'` marks a sign-in on the greenhouse display (its tokens and the Activity log say so). */
+  login(email: string, password: string, client?: 'display') {
+    return this.request<TokenResponse>('POST', '/auth/login', client ? { email, password, client } : { email, password }, false);
+  }
   refreshToken(refresh_token: string) { return this.request<TokenResponse>('POST', '/auth/refresh', { refresh_token }, false); }
   /** Signs this device out; `everywhere`: every device signed in to this account. */
   logout(everywhere = false) { return this.request<{ ok: boolean; everywhere?: boolean }>('POST', '/auth/logout', { everywhere }); }

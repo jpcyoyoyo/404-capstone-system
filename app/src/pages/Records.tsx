@@ -32,6 +32,13 @@ const auditRow = (a: AuditEntry, names: Record<string, string>): { what: string;
     }
     return { what: `${name} · ${eventAction(`CMD_${d.action ?? ''}`)}${m[1] === 'simulated' ? ' (simulated)' : ''}`, detail: d.message ?? '', warn: false };
   }
+  // Sign-ins on the greenhouse display are marked (via: display, 14 Dec 2026).
+  const onDisplay = (a.detail as { via?: string } | null)?.via === 'display';
+  const SIGN_IN: Record<string, string> = {
+    login: 'signed in', logout: 'signed out', logout_everywhere: 'signed out on every device',
+    login_paused: 'sign-in paused after 5 wrong passwords',
+  };
+  if (SIGN_IN[a.action]) return { what: `${SIGN_IN[a.action]}${onDisplay ? ' on the greenhouse display' : ''}`, detail: '', warn: a.action === 'login_paused' };
   return { what: a.action.replace(/_/g, ' '), detail: a.target, warn: false };
 };
 const stamp = () => new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');

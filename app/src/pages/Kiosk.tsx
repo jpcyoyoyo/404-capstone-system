@@ -1,16 +1,26 @@
 /**
- * Read-only wall display for the greenhouse screen (browser kiosk on the Pi or any browser on
- * the network). No sign-in: the controller issues a display-only token to requests from the Pi
- * itself, or to anyone who knows GH_KIOSK_TOKEN (/kiosk?token=...). /kiosk?demo=1 shows the
- * simulation instead, for previews and as a defence fallback.
+ * Wall display for the greenhouse screen (browser kiosk on the Pi or any browser on the network).
+ * Signed out it is read-only and needs no sign-in: the controller issues a display-only token to
+ * requests from the Pi itself, or to anyone who knows GH_KIOSK_TOKEN (/kiosk?token=...).
+ * /kiosk?demo=1 shows the simulation instead, for previews and as a defence fallback.
+ *
+ * Touch (CAP P11, 19 Nov 2026): when the screen's touch panel is plugged into the Pi, a tap on the
+ * network chip opens the Network panel and a tap on one of its fields opens the on-screen keyboard.
+ *
+ * Sign-in on the display (14 Dec 2026): the Sign in chip opens components/KioskSignIn.tsx (the same
+ * accounts as the phone app). Signed in, this screen stays the Home page, with KioskRail down the
+ * left edge: a tile opens that reading, a device opens Controls, an alert opens it, and the rail opens
+ * the phone app's pages with the same rules (viewers cannot control; locks disable buttons). The
+ * sign-in is kept in memory only and ends after 5 minutes untouched (KioskSessionGuard).
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { IonPage, IonContent, IonIcon } from '@ionic/react';
-import { useLocation } from 'react-router-dom';
-import { checkmarkCircle, leaf, wifiOutline, cloudDoneOutline, cloudOfflineOutline } from 'ionicons/icons';
+import { useHistory, useLocation } from 'react-router-dom';
+import { checkmarkCircle, leaf, wifiOutline, cloudDoneOutline, cloudOfflineOutline, personCircleOutline, chevronForward } from 'ionicons/icons';
 import { ApiClient, normaliseBase } from '../api/client';
 import type { AlertItem, MqttInfo, NetworkStatus } from '../contract/types';
 import { useConnection } from '../contexts/ConnectionContext';
+import { useAuth } from '../contexts/AuthContext';
 import { LiveProvider } from '../providers/LiveProvider';
 import { DemoProvider } from '../providers/DemoProvider';
 import { useGreenhouse } from '../providers/GreenhouseProvider';
@@ -22,6 +32,10 @@ import { fmtTime, timeAgo, untilText } from '../components/format';
 import { scheduleLine } from '../providers/stageSchedule';
 import { FlashBox, LiveValue } from '../components/motion';
 import KioskNetwork from '../components/KioskNetwork';
+import OnScreenKeyboard from '../components/OnScreenKeyboard';
+import KioskRail from '../components/KioskRail';
+import KioskSignIn from '../components/KioskSignIn';
+import { setKioskHome } from '../components/kioskIdle';
 
 const TILES: MetricKey[] = ['temperature', 'humidity', 'soil_moisture', 'light', 'co2', 'ph', 'water_level', 'stock_weight'];
 const DEVICES = ['irrigation', 'lights', 'doser', 'fan_exhaust'];
@@ -32,7 +46,7 @@ const NET_MODE: Record<string, string> = { magso: 'MAgSO Wi-Fi', router: 'Router
 /** Font size that scales with the screen: n px on the 1024-px display, larger on a TV. */
 const fz = (n: number) => `clamp(${Math.round(n * 0.8)}px, ${(n / 10.24).toFixed(2)}vw, ${Math.round(n * 2)}px)`;
 
-const DeviceTile: React.FC<{ id: string }> = ({ id }) => {
+const DeviceTile: React.FC<{ id: string; onOpen?: () => void }> = ({ id, onOpen }) => {
   const gh = useGreenhouse();
   const def = gh.meta.actuators.find(a => a.id === id);
   const st = gh.actuators[id];
@@ -49,7 +63,8 @@ const DeviceTile: React.FC<{ id: string }> = ({ id }) => {
     : `Automatic${st?.since ? ` · since ${fmtTime(st.since)}` : ''}`;
   const circuit = id === 'irrigation' ? (on ? st?.circuit : st?.stage_circuit) : null;
   return (
-    <div data-testid={`kiosk-device-${id}`} style={{ display: 'flex', alignItems: 'center', gap: '0.9vw', padding: '0.9vh 0.8vw', borderRadius: 10,
+    <div data-testid={`kiosk-device-${id}`} onClick={onOpen} role={onOpen ? 'button' : undefined}
+      style={{ display: 'flex', alignItems: 'center', gap: '0.9vw', padding: '0.9vh 0.8vw', borderRadius: 10, cursor: onOpen ? 'pointer' : undefined,
       background: on ? 'rgba(34,197,94,0.10)' : 'var(--sg-elevated)', border: `1px solid ${on ? 'rgba(34,197,94,0.45)' : locked ? 'rgba(239,68,68,0.45)' : 'var(--sg-border)'}`,
       opacity: def.installed ? 1 : 0.55, minWidth: 0 }}>
       <div style={{ width: fz(38), height: fz(38), borderRadius: '50%', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -70,10 +85,11 @@ const DeviceTile: React.FC<{ id: string }> = ({ id }) => {
   );
 };
 
-const AlertRow: React.FC<{ a: AlertItem }> = ({ a }) => {
+const AlertRow: React.FC<{ a: AlertItem; onOpen?: () => void }> = ({ a, onOpen }) => {
   const c = SEV_COLOR[a.severity] ?? '#94a3b8';
   return (
-    <div className="sg-alert-in" style={{ display: 'flex', gap: '0.8vw', alignItems: 'stretch', padding: '0.6vh 0', borderBottom: '1px solid var(--sg-border)', minWidth: 0 }}>
+    <div className="sg-alert-in" onClick={onOpen} role={onOpen ? 'button' : undefined}
+      style={{ display: 'flex', gap: '0.8vw', alignItems: 'stretch', padding: '0.6vh 0', borderBottom: '1px solid var(--sg-border)', minWidth: 0, cursor: onOpen ? 'pointer' : undefined }}>
       <div style={{ width: 4, borderRadius: 2, background: c, flexShrink: 0 }} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div className="sg-row-between" style={{ gap: 8 }}>
@@ -92,8 +108,20 @@ const AlertRow: React.FC<{ a: AlertItem }> = ({ a }) => {
   );
 };
 
-const KioskView: React.FC<{ base: string | null; kioskApi: ApiClient | null }> = ({ base, kioskApi }) => {
+interface ViewProps {
+  base: string | null;
+  kioskApi: ApiClient | null;
+  /** Signed in on the display: tiles, devices and alerts open their pages. */
+  interactive?: boolean;
+  /** Signed out: the Sign in chip. */
+  onSignIn?: () => void;
+}
+
+const KioskView: React.FC<ViewProps> = ({ base, kioskApi, interactive = false, onSignIn }) => {
   const gh = useGreenhouse();
+  const history = useHistory();
+  const auth = useAuth();
+  const open = (path: string) => (interactive ? () => history.push(path) : undefined);
   const [now, setNow] = useState(new Date());
   const [panel, setPanel] = useState(false);
   const [cursor, setCursor] = useState(false);
@@ -101,11 +129,16 @@ const KioskView: React.FC<{ base: string | null; kioskApi: ApiClient | null }> =
   useEffect(() => { const id = setInterval(() => setNow(new Date()), 1000); return () => clearInterval(id); }, []);
 
   // A mouse may be plugged in for the Network panel: show the pointer while it moves, hide it when idle.
+  // A finger on the touch panel never shows it (a tap also fires mouse events, so go by pointerType).
   useEffect(() => {
     let t: ReturnType<typeof setTimeout> | undefined;
-    const move = () => { setCursor(true); clearTimeout(t); t = setTimeout(() => setCursor(false), 4000); };
-    window.addEventListener('mousemove', move);
-    return () => { window.removeEventListener('mousemove', move); clearTimeout(t); };
+    const move = (e: PointerEvent) => {
+      if (e.pointerType && e.pointerType !== 'mouse') { setCursor(false); return; }
+      setCursor(true); clearTimeout(t); t = setTimeout(() => setCursor(false), 4000);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerdown', move);
+    return () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerdown', move); clearTimeout(t); };
   }, []);
   // N opens the Network panel (keyboard plugged into the controller).
   useEffect(() => {
@@ -141,14 +174,16 @@ const KioskView: React.FC<{ base: string | null; kioskApi: ApiClient | null }> =
   const cloudOk = net?.cloud.health === 'ok';
 
   return (
-    <div style={{ minHeight: '100vh', background: 'var(--sg-bg)', color: 'var(--sg-text)', padding: '2vh 2.5vw', display: 'flex', flexDirection: 'column', gap: '1.8vh',
-      cursor: cursor || panel ? 'default' : 'none' }}>
+    // On touch: no long-press menu, no text selection on a held finger, no double-tap zoom.
+    <div className="sg-kiosk" onContextMenu={e => e.preventDefault()}
+      style={{ minHeight: '100vh', background: 'var(--sg-bg)', color: 'var(--sg-text)', padding: '2vh 2.5vw', display: 'flex', flexDirection: 'column', gap: '1.8vh',
+      cursor: cursor || panel ? 'default' : 'none', userSelect: 'none', WebkitUserSelect: 'none', touchAction: 'manipulation' }}>
       <div className="sg-row-between">
         <div style={{ minWidth: 0 }}>
           <div style={{ fontSize: 'clamp(20px, 3vw, 44px)', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.5vw' }}>
             <IonIcon icon={leaf} style={{ color: 'var(--sg-green)', flexShrink: 0 }} />{gh.meta.name}
           </div>
-          <div style={{ fontSize: 'clamp(12px, 1.4vw, 22px)', color: 'var(--sg-muted)' }}>
+          <div style={{ fontSize: 'clamp(12px, 1.4vw, 22px)', color: 'var(--sg-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {gh.activePreset ? `${gh.activePreset.name} · ` : ''}<b style={{ color: 'var(--sg-text)' }}>{stage?.name} stage</b>
             {sched ? ` · ${scheduleLine(sched, id => gh.meta.stages.find(s => s.id === id)?.name ?? id)}` : ''} · {stage?.irrigation_mode} irrigation · updated {timeAgo(gh.lastUpdate)}
           </div>
@@ -158,13 +193,19 @@ const KioskView: React.FC<{ base: string | null; kioskApi: ApiClient | null }> =
             {now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
           </div>
           <div style={{ fontSize: 'clamp(12px, 1.3vw, 20px)', fontWeight: 700, color: status.c }}><span className={`sg-live-dot${status.t === 'LIVE' ? ' on' : ''}`} style={{ width: '0.5em', height: '0.5em' }} /> {status.t}</div>
-          <div role="button" tabIndex={0} title="Network and cloud (press N)" data-testid="kiosk-net-chip" onClick={() => setPanel(true)}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 4, padding: '2px 10px', borderRadius: 999, cursor: 'pointer',
+          <div role="button" tabIndex={0} title="Network and cloud (tap, or press N)" data-testid="kiosk-net-chip" onClick={() => setPanel(true)}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 4, padding: '6px 12px', minHeight: 36, borderRadius: 999, cursor: 'pointer',
               border: '1px solid var(--sg-border)', background: 'var(--sg-elevated)', fontSize: fz(12), color: 'var(--sg-muted)' }}>
             <IonIcon icon={wifiOutline} /> {gh.mode === 'demo' ? 'Demo' : net ? (net.wifi?.ssid ?? NET_MODE[net.mode] ?? net.mode) : (NET_MODE[gh.meta.network_mode ?? ''] ?? 'Network')}
             {net && <><span style={{ opacity: 0.4 }}>|</span><IonIcon icon={cloudOk ? cloudDoneOutline : cloudOfflineOutline} style={{ color: cloudOk ? '#22c55e' : '#f59e0b' }} /> {cloudOk ? 'Cloud' : 'Cloud!'}</>}
             <span style={{ opacity: 0.6, fontSize: '0.85em', border: '1px solid var(--sg-border)', borderRadius: 3, padding: '0 4px' }}>N</span>
           </div>
+          {!interactive && onSignIn && (
+            <div role="button" tabIndex={0} className="sg-kchip" data-testid="kiosk-signin-chip" onClick={onSignIn}
+              style={{ marginTop: 4, marginLeft: 8, fontSize: fz(13) }}>
+              <IonIcon icon={personCircleOutline} style={{ fontSize: '1.3em' }} /> Sign in
+            </div>
+          )}
         </div>
       </div>
 
@@ -174,7 +215,8 @@ const KioskView: React.FC<{ base: string | null; kioskApi: ApiClient | null }> =
           const c = statusColor(m.status);
           const shown = k === 'stock_weight' && m.value !== null ? (m.value / 1000).toFixed(2) : formatMetric(k, m.value);
           return (
-            <FlashBox key={k} watch={shown} color={c} className="sg-card" style={{ margin: 0, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', borderTop: `4px solid ${c}`, opacity: m.installed ? 1 : 0.4, transition: 'border-color 0.4s' }}>
+            <FlashBox key={k} watch={shown} color={c} className="sg-card" onClick={open(`/tabs/live-monitor/metric/${k}`)}
+              style={{ margin: 0, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', borderTop: `4px solid ${c}`, opacity: m.installed ? 1 : 0.4, transition: 'border-color 0.4s', cursor: interactive ? 'pointer' : undefined }}>
               <div className="sg-row sg-gap-8" style={{ fontSize: 'clamp(12px, 1.4vw, 22px)', color: 'var(--sg-muted)' }}>
                 <IonIcon icon={METRIC_ICON[k]} style={{ color: c, fontSize: 'clamp(26px, 3vw, 52px)', flexShrink: 0 }} /> {METRIC_INFO[k].label}
               </div>
@@ -201,7 +243,7 @@ const KioskView: React.FC<{ base: string | null; kioskApi: ApiClient | null }> =
             </span>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.8vw' }}>
-            {DEVICES.map(id => <DeviceTile key={id} id={id} />)}
+            {DEVICES.map(id => <DeviceTile key={id} id={id} onOpen={open('/tabs/controls')} />)}
           </div>
           <div className="sg-row" style={{ gap: '0.6vw', marginTop: '1vh', flexWrap: 'wrap' }}>
             {[{ id: 'controller', label: 'Controller', ok: gh.controllerOnline && !stale }, ...gh.meta.nodes.map(n => ({ id: n.id, label: n.id.replace('node_', 'Node ').toUpperCase().replace('NODE ', 'Node '), ok: !!gh.nodes[n.id] }))].map(n => (
@@ -234,15 +276,20 @@ const KioskView: React.FC<{ base: string | null; kioskApi: ApiClient | null }> =
             </div>
           ) : (
             <>
-              {alerts.slice(0, SHOW).map(a => <AlertRow key={a.id} a={a} />)}
-              {alerts.length > SHOW && (
-                <div style={{ fontSize: fz(11.5), color: 'var(--sg-muted)', marginTop: '0.6vh' }}>+ {alerts.length - SHOW} more — open Alerts in the app</div>
+              {alerts.slice(0, SHOW).map(a => <AlertRow key={a.id} a={a} onOpen={open(`/tabs/alert-detail/${a.id}`)} />)}
+              {alerts.length > SHOW && (interactive
+                ? <div role="button" onClick={open('/tabs/alerts')} style={{ fontSize: fz(12), color: 'var(--sg-blue)', marginTop: '0.6vh', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}>
+                    + {alerts.length - SHOW} more — see all alerts <IonIcon icon={chevronForward} /></div>
+                : <div style={{ fontSize: fz(11.5), color: 'var(--sg-muted)', marginTop: '0.6vh' }}>+ {alerts.length - SHOW} more — sign in or open Alerts in the app</div>
               )}
             </>
           )}
         </div>
       </div>
-      {panel && <KioskNetwork base={base} kioskApi={kioskApi} onClose={closePanel} />}
+      {panel && <KioskNetwork base={base} kioskApi={kioskApi} onClose={closePanel}
+        admin={interactive && auth.isAdmin && auth.api ? { api: auth.api, name: auth.session?.user.name ?? '' } : null} />}
+      {/* Signed in, KioskSessionGuard mounts the keyboard for every page. */}
+      {!interactive && <OnScreenKeyboard />}
     </div>
   );
 };
@@ -252,6 +299,8 @@ const Kiosk: React.FC = () => {
   const conn = useConnection();
   const q = useMemo(() => new URLSearchParams(loc.search), [loc.search]);
   const demo = q.get('demo') === '1';
+  // (Ionic keeps this page mounted under the others, where the location is theirs.)
+  useEffect(() => { if (loc.pathname === '/kiosk') setKioskHome(loc.search); }, [loc.pathname, loc.search]);
   const base = useMemo(() => {
     if (q.get('api')) return normaliseBase(q.get('api')!);
     if (window.location.port === '8000') return window.location.origin;
@@ -259,6 +308,11 @@ const Kiosk: React.FC = () => {
   }, [q, conn.activeBase]);
   const [auth, setAuth] = useState<{ token: string; mqtt: MqttInfo | null } | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const user = useAuth();
+  const signedIn = user.isKiosk && user.isAuthenticated;
+  const [signIn, setSignIn] = useState(false);
+  const openSignIn = useCallback(() => setSignIn(true), []);
+  const closeSignIn = useCallback(() => setSignIn(false), []);
 
   useEffect(() => {
     if (demo) return;
@@ -292,14 +346,22 @@ const Kiosk: React.FC = () => {
   return (
     <IonPage>
       <IonContent>
-        {demo ? <DemoProvider><KioskView base={null} kioskApi={null} /></DemoProvider>
-          : api ? <LiveProvider override={{ api, mqtt: auth?.mqtt ?? null }}><KioskView base={base} kioskApi={api} /></LiveProvider>
+        {signedIn ? (
+          // Signed in: the app-wide provider for this sign-in (live or demo), the rail on the left.
+          <div className="sg-kiosk-signed">
+            <KioskRail />
+            <div className="sg-kiosk-main"><KioskView base={demo ? null : base} kioskApi={user.api} interactive /></div>
+          </div>
+        )
+          : demo ? <DemoProvider><KioskView base={null} kioskApi={null} onSignIn={openSignIn} /></DemoProvider>
+          : api ? <LiveProvider override={{ api, mqtt: auth?.mqtt ?? null }}><KioskView base={base} kioskApi={api} onSignIn={openSignIn} /></LiveProvider>
           : (
             <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 8, background: 'var(--sg-bg)' }}>
               <div style={{ fontSize: 28, fontWeight: 800, color: 'var(--sg-text)' }}>🌿 Smart Greenhouse</div>
               <div style={{ fontSize: 16, color: 'var(--sg-muted)' }}>{err ? `Waiting for the controller at ${base} — ${err}` : 'Connecting…'}</div>
             </div>
           )}
+        {signIn && !signedIn && <KioskSignIn base={demo ? null : base} demo={demo} onClose={closeSignIn} />}
       </IonContent>
     </IonPage>
   );

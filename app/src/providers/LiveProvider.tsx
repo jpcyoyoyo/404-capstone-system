@@ -292,7 +292,8 @@ export const LiveProvider: React.FC<{ children: ReactNode; override?: LiveOverri
     return r;
   }, [api, loadThresholds]);
 
-  const link = conn.link;
+  // The greenhouse display is plugged into the controller it shows: its sign-in is always the local path.
+  const link = auth.isKiosk && !override ? 'local' : conn.link;
   const value: GreenhouseData = {
     mode: 'live', link, ready, error, streaming, lastUpdate,
     controllerOnline: !!api && controllerOnline, nodes,

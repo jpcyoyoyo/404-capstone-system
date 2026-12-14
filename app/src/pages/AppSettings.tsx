@@ -29,12 +29,12 @@ const AppSettings: React.FC = () => {
     resetDefaults, formatTemp,
   } = useAppSettings();
   const conn = useConnection();
-  const { logout } = useAuth();
+  const { logout, isKiosk } = useAuth();
   const gh = useGreenhouse();
   const history = useHistory();
   const [cacheCleared, setCacheCleared] = useState(false);
   const switchMode = (m: 'live' | 'demo') => {
-    if (m === conn.mode) return;
+    if (m === conn.mode || isKiosk) return;   // the display's sign-in keeps the display's own data source
     logout();
     conn.setMode(m);
     history.replace('/login');

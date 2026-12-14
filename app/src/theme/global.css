@@ -368,3 +368,10 @@ ion-segment-button { --color: var(--sg-muted); --color-checked: var(--sg-text); 
 ion-toggle   { --track-background: var(--sg-border); --handle-background-checked: var(--sg-green); }
 ion-badge    { font-size: 10px; }
 ion-back-button { --color: var(--sg-text); }
+
+/* Greenhouse display (/kiosk) with the touch panel: while the on-screen keyboard is open
+   (components/OnScreenKeyboard.tsx sets html.sg-osk-open and --sg-osk-h), the Network panel
+   moves to the top and stops above the keyboard so the field being typed in stays in view. */
+html.sg-osk-open [data-testid="kiosk-network"] { align-items: flex-start !important; padding-top: 1vh; }
+html.sg-osk-open [data-testid="kiosk-network"] > div { max-height: calc(100vh - var(--sg-osk-h, 260px) - 2vh) !important; }
+.sg-kiosk input { user-select: text; -webkit-user-select: text; }

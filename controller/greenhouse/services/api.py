@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import time
 import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -105,6 +106,9 @@ class AckWaiter:
 class LoginIn(BaseModel):
     email: str
     password: str
+    # "display": a sign-in on the greenhouse display (14 Dec 2026). Its tokens carry via=display
+    # and the Activity log says "signed in on the greenhouse display".
+    client: Literal["display"] | None = None
 
 
 class RefreshIn(BaseModel):
@@ -239,12 +243,61 @@ class FaultIn(BaseModel):
 
 
 # ── app factory ─────────────────────────────────────────────────────────────
+class SignInPause:
+    """Pauses sign-in for one account from one address after too many wrong passwords (14 Dec 2026,
+    when the greenhouse display got a sign-in: it hangs where anyone can try passwords on it).
+    Keyed by email and client address, so wrong tries on the display never lock the same account
+    out on a phone. Kept in memory: a restart of the API clears it."""
+
+    TRIES = 5
+    WINDOW_S = 10 * 60
+    PAUSE_S = 5 * 60
+
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self.fails: dict[tuple[str, str], list[float]] = {}
+        self.until: dict[tuple[str, str], float] = {}
+        self.lock = threading.Lock()
+
+    def wait_s(self, key: tuple[str, str]) -> int:
+        """Seconds left in a pause, 0 when sign-in is open."""
+        with self.lock:
+            left = self.until.get(key, 0) - self.clock()
+            if left <= 0:
+                self.until.pop(key, None)
+                return 0
+            return int(left) + 1
+
+    def failed(self, key: tuple[str, str]) -> bool:
+        """Records a wrong password; True when this one starts a pause."""
+        now = self.clock()
+        with self.lock:
+            recent = [t for t in self.fails.get(key, []) if now - t < self.WINDOW_S] + [now]
+            if len(recent) >= self.TRIES:
+                self.fails.pop(key, None)
+                self.until[key] = now + self.PAUSE_S
+                return True
+            self.fails[key] = recent
+            return False
+
+    def succeeded(self, key: tuple[str, str]) -> None:
+        with self.lock:
+            self.fails.pop(key, None)
+
+
+def pause_text(seconds: int) -> str:
+    mins = max(1, -(-seconds // 60))
+    return (f"Too many wrong passwords. Sign-in is paused for {mins} minute{'s' if mins != 1 else ''}; "
+            "try again after that, or sign in on a phone.")
+
+
 def create_app(settings: Settings, reg: Registry, db: Database, bus: Bus, network: netctl.Network | None = None,
                push: pushmod.PushService | None = None) -> FastAPI:
     topics = Topics(reg.greenhouse_id)
     net = network or netctl.make_network(settings.hal)
     cache = LiveCache(bus, topics)
     waiter = AckWaiter(bus, topics)
+    sign_in_pause = SignInPause()
     is_cloud = settings.role == "cloud"
     if push is None:   # tests pass their own, with a stand-in for the push services and no threads
         push = pushmod.PushService(db, settings, reg)
@@ -254,6 +307,7 @@ def create_app(settings: Settings, reg: Registry, db: Database, bus: Bus, networ
                   description="Controller API for the IoT-Enabled Smart Greenhouse (404 Brains Not Found).")
     app.add_middleware(CORSMiddleware, allow_origins=[o.strip() for o in settings.cors_origins.split(",")],
                        allow_methods=["*"], allow_headers=["*"], expose_headers=["Content-Disposition"])
+    app.state.sign_in_pause = sign_in_pause   # tests set its clock
 
     # ── auth ────────────────────────────────────────────────────────────
     def current(authorization: str | None = Header(default=None)) -> dict:
@@ -302,15 +356,17 @@ def create_app(settings: Settings, reg: Registry, db: Database, bus: Bus, networ
         return {"id": u.id, "email": u.email, "name": u.name, "role": u.role, "active": u.active,
                 "last_login_at": iso(u.last_login_at), "created_at": iso(u.created_at)}
 
-    def tokens_for(u: User, request: Request | None = None, sid: str | None = None) -> dict:
-        """Tokens for one device's session: a new sign-in gets a new session id, a renewal keeps it."""
+    def tokens_for(u: User, request: Request | None = None, sid: str | None = None, via: str | None = None) -> dict:
+        """Tokens for one device's session: a new sign-in gets a new session id, a renewal keeps it
+        (and keeps via=display for a sign-in on the greenhouse display)."""
         sid = sid or uuid.uuid4().hex
+        extra = {"sid": sid, **({"via": via} if via else {})}
         access = make_token(settings.jwt_secret, sub=str(u.id), role=u.role, kind="access",
                             ttl=timedelta(minutes=settings.access_token_minutes), ver=u.token_version,
-                            extra={"sid": sid})
+                            extra=extra)
         refresh = make_token(settings.jwt_secret, sub=str(u.id), role=u.role, kind="refresh",
                              ttl=timedelta(days=settings.refresh_token_days), ver=u.token_version,
-                             extra={"sid": sid})
+                             extra=extra)
         return {"access_token": access, "refresh_token": refresh, "token_type": "bearer",
                 "expires_in": settings.access_token_minutes * 60, "user": user_payload(u), "mqtt": mqtt_info(request)}
 
@@ -330,14 +386,24 @@ def create_app(settings: Settings, reg: Registry, db: Database, bus: Bus, networ
 
     @app.post("/auth/login", tags=["auth"])
     def login(body: LoginIn, request: Request):
+        email = body.email.strip().lower()
+        key = (email, request.client.host if request.client else "")
+        wait = sign_in_pause.wait_s(key)
+        if wait:
+            raise HTTPException(429, pause_text(wait))
         with db.session() as s:
-            u = s.execute(select(User).where(User.email == body.email.strip().lower())).scalars().first()
+            u = s.execute(select(User).where(User.email == email)).scalars().first()
             if not u or not u.active or not verify_password(u.password_hash, body.password):
+                paused = sign_in_pause.failed(key)
+                if paused:
+                    audit(email, "login_paused", "auth", {"via": body.client} if body.client else None)
+                    raise HTTPException(429, pause_text(SignInPause.PAUSE_S))
                 raise HTTPException(401, "wrong email or password")
             u.last_login_at = utcnow()
             s.flush()
-            out = tokens_for(u, request)
-        audit(body.email.strip().lower(), "login", "auth")
+            out = tokens_for(u, request, via=body.client)
+        sign_in_pause.succeeded(key)
+        audit(email, "login", "auth", {"via": body.client} if body.client else None)
         return out
 
     @app.post("/auth/refresh", tags=["auth"])
@@ -353,7 +419,7 @@ def create_app(settings: Settings, reg: Registry, db: Database, bus: Bus, networ
             if not u or not u.active or not session_current(u, claims) or signed_out(s, claims):
                 raise HTTPException(401, "session revoked")
             u.token_version = max(u.token_version, int(claims.get("ver", 0)))
-            return tokens_for(u, request, claims.get("sid"))
+            return tokens_for(u, request, claims.get("sid"), claims.get("via"))
 
     @app.post("/auth/logout", tags=["auth"])
     def logout(body: LogoutIn | None = None, user: dict = Depends(current)):
@@ -368,7 +434,8 @@ def create_app(settings: Settings, reg: Registry, db: Database, bus: Bus, networ
                     s.merge(RevokedSession(sid=user["sid"], user_id=int(user["sub"]), revoked_at=now,
                                            expires_at=now + timedelta(days=settings.refresh_token_days)
                                            + CLOCK_LEEWAY))
-            audit(user["email"], "logout_everywhere" if everywhere else "logout", "auth")
+            audit(user["email"], "logout_everywhere" if everywhere else "logout", "auth",
+                  {"via": user["via"]} if user.get("via") else None)
         return {"ok": True, "everywhere": everywhere}
 
     @app.get("/auth/me", tags=["auth"])
@@ -388,7 +455,7 @@ def create_app(settings: Settings, reg: Registry, db: Database, bus: Bus, networ
             u.password_hash = hash_password(body.new_password)
             u.token_version += 1          # the other devices are signed out; this one gets new tokens
             s.flush()
-            out = tokens_for(u, request, user.get("sid"))
+            out = tokens_for(u, request, user.get("sid"), user.get("via"))
         audit(user["email"], "password_changed", f"user:{user['email']}")
         return out
 

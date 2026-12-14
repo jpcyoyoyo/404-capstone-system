@@ -158,3 +158,57 @@ ion-segment-button { --padding-start: 4px; --padding-end: 4px; min-width: 0; }
   .sg-snap-tile, .sg-metric-tile, .sg-act-pill { transition: border-color var(--sg-dur-1) var(--sg-ease-std), transform var(--sg-dur-1) var(--sg-ease-std); }
   .sg-snap-tile:hover, .sg-metric-tile:hover, .sg-act-pill:hover { border-color: color-mix(in srgb, var(--sg-green) 55%, var(--sg-border)); }
 }
+
+/* ── Greenhouse display, signed in (14 Dec 2026) ─────────────────────────────────────────────
+   components/KioskRail.tsx down the left edge on the wall display and on every page opened from
+   it, at any width (the display is 1024 × 600): no tab bar, no SideNav. Buttons are large for a
+   finger on the touch panel. */
+.sg-shell.sg-kiosk-shell ion-tab-bar { display: none !important; }
+.sg-shell.sg-kiosk-shell .sg-sidenav { display: none !important; }
+.sg-kiosk-signed { display: flex; flex-direction: row; height: 100%; min-height: 100vh; }
+.sg-kiosk-signed > .sg-kiosk-main { flex: 1 1 auto; min-width: 0; height: 100vh; overflow-y: auto; }
+.sg-krail {
+  display: flex; flex-direction: column; flex: 0 0 84px; width: 84px; height: 100%; max-height: 100vh;
+  background: var(--ion-toolbar-background, var(--sg-card)); border-right: 1px solid var(--sg-border);
+  user-select: none; -webkit-user-select: none; touch-action: manipulation;
+}
+.sg-krail-scroll { flex: 1 1 auto; overflow-y: auto; padding: 6px 6px 0; scrollbar-width: none; }
+.sg-krail-scroll::-webkit-scrollbar { display: none; }
+.sg-krail-foot { flex: 0 0 auto; padding: 4px 6px 6px; border-top: 1px solid var(--sg-border); display: flex; flex-direction: column; gap: 2px; }
+.sg-krail-item, .sg-krail-user {
+  width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  min-height: 46px; padding: 4px 2px; margin: 0 0 2px; border: 0; border-radius: 10px;
+  background: transparent; color: var(--sg-muted); font: inherit; cursor: pointer;
+}
+.sg-krail-item.active, .sg-krail-user.active { background: var(--sg-tint, color-mix(in srgb, var(--sg-green) 15%, transparent)); color: var(--sg-green); }
+.sg-krail-item:active, .sg-krail-user:active { background: var(--sg-elevated); }
+.sg-krail-icon { position: relative; font-size: 23px; line-height: 1; display: flex; }
+.sg-krail-label { font-size: 11px; font-weight: 600; line-height: 1.15; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sg-krail-badge {
+  position: absolute; top: -6px; right: -12px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px;
+  background: var(--sg-red); color: #fff; font-size: 11px; font-weight: 800; line-height: 18px; text-align: center;
+}
+.sg-krail-avatar {
+  width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  background: linear-gradient(135deg, #22c55e 0%, #15803d 100%); color: #fff; font-size: 12px; font-weight: 800;
+}
+.sg-krail-uname { font-size: 11.5px; font-weight: 700; color: var(--sg-text); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sg-krail-role { font-size: 10px; color: var(--sg-muted); }
+.sg-krail-idle { font-size: 10.5px; color: var(--sg-dim); text-align: center; font-variant-numeric: tabular-nums; }
+.sg-krail-out { color: var(--sg-red); min-height: 44px; }
+/* Pages opened from the display use the room left of the rail; the desktop page width rules still apply. */
+.sg-kiosk-shell ion-content.ion-padding { --padding-start: max(16px, calc((100% - 880px) / 2)); --padding-end: max(16px, calc((100% - 880px) / 2)); }
+/* While the on-screen keyboard is open, pages leave room under the field for it. */
+html.sg-osk-open .sg-kiosk-shell ion-content { --padding-bottom: calc(var(--sg-osk-h, 300px) + 24px); }
+
+/* Display buttons (sign-in panel, idle warning). */
+.sg-kbtn {
+  min-height: 48px; padding: 0 22px; border-radius: 10px; border: 0; font: inherit; font-size: 17px; font-weight: 700;
+  background: var(--sg-green); color: #04210f; cursor: pointer;
+}
+.sg-kbtn:disabled { opacity: 0.45; cursor: default; }
+.sg-kbtn-quiet { background: var(--sg-elevated); color: var(--sg-text); border: 1px solid var(--sg-border); }
+.sg-kchip {
+  display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; min-height: 36px; border-radius: 999px; cursor: pointer;
+  border: 1px solid color-mix(in srgb, var(--sg-green) 55%, var(--sg-border)); background: var(--sg-tint, color-mix(in srgb, var(--sg-green) 15%, transparent)); color: var(--sg-green); font-weight: 700;
+}
