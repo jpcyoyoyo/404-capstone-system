@@ -174,6 +174,13 @@ sudo ghctl cloud status
 Then open `https://<address>` in a browser, sign in with a Pi account, and check that the header
 says **Remote** and the readings match the Pi's.
 
+**If Railway no longer runs** (its free trial ended on 14 Dec 2026, the day this server was set
+up: `cloud status` showed `server returned 404`), skip `keep-as-backup` and run only
+`setup https://<address>`. The old upload marks go to Railway's place and the new server still gets
+the whole history; `cloud status` then shows **backup server: none**. Before the fix of 14 Dec
+2026, both `keep-as-backup` and `setup` stopped here with MySQL error 1406 *Data too long for
+column 'key'* (Railway's address was too long for an upload mark); pull that fix first.
+
 ## 7. Phones
 
 * **App address:** App Settings → **Connection** → cloud address `https://<address>`. If Hostinger
@@ -214,6 +221,8 @@ says **Remote** and the readings match the Pi's.
 
 Tell Claude the address. Claude then changes the app's built-in cloud address (`DEFAULT_CLOUD_URL`
 in `app/src/contexts/ConnectionContext.tsx`) to it, so a new APK uses Hostinger without
-typing. Railway stays as `BACKUP_CLOUD_URL` in `app/src/contexts/cloudAddress.ts` while it runs. It
+typing. **Done 14 Dec 2026:** `https://smartgreenhouse-tomasoppus.tech`; an app that had saved the
+Railway address moves to it by itself (`RETIRED_CLOUD_URLS` in `cloudAddress.ts`), and
+`BACKUP_CLOUD_URL` is empty because Railway's trial ended. Railway stays as `BACKUP_CLOUD_URL` in `app/src/contexts/cloudAddress.ts` while it runs. It
 keeps costing about US$5–7 a month (RAILWAY.md). To drop it later: `sudo ghctl cloud remove-backup`
 on the Pi, delete the services on Railway, and set `BACKUP_CLOUD_URL` to `''`.

@@ -10,6 +10,8 @@ from sqlalchemy.orm import Session, sessionmaker
 from .models import Base, KeyValue
 from .timeutil import utcnow
 
+KEY_MAX = KeyValue.__table__.c.key.type.length   # 64
+
 
 class Database:
     def __init__(self, url: str):
@@ -51,6 +53,8 @@ class Database:
             return row.value if row else default
 
     def kv_set(self, key: str, value: str) -> None:
+        if len(key) > KEY_MAX:   # MySQL refuses it (1406); SQLite would not, so the tests catch it here
+            raise ValueError(f"settings key longer than {KEY_MAX} characters: {key}")
         with self.session() as s:
             row = s.get(KeyValue, key)
             if row:

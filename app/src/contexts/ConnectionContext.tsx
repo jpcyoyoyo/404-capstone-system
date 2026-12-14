@@ -10,7 +10,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { Capacitor } from '@capacitor/core';
 import { normaliseBase, probe } from '../api/client';
 import type { Link } from '../providers/types';
-import { cloudCandidates } from './cloudAddress';
+import { cloudCandidates, isRetiredCloud } from './cloudAddress';
 
 export type DataMode = 'live' | 'demo';
 
@@ -38,12 +38,12 @@ interface ConnectionApi extends ConnectionSettings {
 const STORAGE_KEY = 'sg-connection';
 
 /**
- * The cloud replica the app falls back to when no controller answers (the Railway demo server,
- * deploy/cloud/RAILWAY.md). Used whenever the saved cloud address is blank, so an installed app
- * picks it up without re-entering it. Change it to the Hostinger address once that server is up
- * (deploy/cloud/HOSTINGER.md).
+ * The cloud replica the app falls back to when no controller answers: the Hostinger VPS since 14 Dec
+ * 2026 (deploy/cloud/HOSTINGER.md; Railway before, whose trial ended). Used whenever the saved cloud
+ * address is blank or a retired server (cloudAddress.ts), so an installed app picks it up without
+ * re-entering it.
  */
-export const DEFAULT_CLOUD_URL = 'https://404-capstone-system-production.up.railway.app';
+export const DEFAULT_CLOUD_URL = 'https://smartgreenhouse-tomasoppus.tech';
 
 function defaultControllers(): ControllerAddress[] {
   if (typeof window === 'undefined') return [];
@@ -62,7 +62,7 @@ function load(): ConnectionSettings {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const s = JSON.parse(raw);
-      return { mode: s.mode === 'demo' ? 'demo' : 'live', controllers: Array.isArray(s.controllers) ? s.controllers : defaultControllers(), cloudUrl: s.cloudUrl || DEFAULT_CLOUD_URL };
+      return { mode: s.mode === 'demo' ? 'demo' : 'live', controllers: Array.isArray(s.controllers) ? s.controllers : defaultControllers(), cloudUrl: s.cloudUrl && !isRetiredCloud(s.cloudUrl) ? s.cloudUrl : DEFAULT_CLOUD_URL };
     }
   } catch { /* ignore corrupt storage */ }
   return { mode: 'live', controllers: defaultControllers(), cloudUrl: DEFAULT_CLOUD_URL };

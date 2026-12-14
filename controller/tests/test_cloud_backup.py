@@ -191,3 +191,65 @@ def test_new_main_server_set_directly_starts_from_the_beginning(tmp_path):
     cloud.save_config(pi.db, B, TOKEN)            # replaced, not kept as backup
     SyncService(pi.db, settings=pi.settings, post=b.post).run_pass()
     assert b.readings_posted == 30 and _count(b.rig.db) == 30
+
+
+RAILWAY = "https://404-capstone-system-production.up.railway.app"   # the real 45-character host
+HOSTINGER = "https://smartgreenhouse-tomasoppus.tech"
+
+
+def test_upload_marks_fit_the_settings_key_column_for_long_hosts():
+    """14 Dec 2026 on the Pi: keep-as-backup with the Railway address stopped with MySQL 1406 "Data
+    too long for column 'key'" (cloud:sent:<45-character host>:sensor_readings is 72 characters)."""
+    keys = set()
+    for url in (RAILWAY, HOSTINGER, "https://" + "x" * 200 + ".example.com"):
+        sid = cloud.server_id(url)
+        for m in SYNCED_APPEND_TABLES:
+            k = syncmod.sent_key(sid, m.__tablename__)
+            assert len(k) <= 64, k
+            assert k.startswith(syncmod.SENT_PREFIX) and k.endswith(":" + m.__tablename__)
+            keys.add(k)
+    assert len(keys) == 3 * len(SYNCED_APPEND_TABLES)      # no two servers or tables share a mark
+    assert syncmod.sent_key(cloud.server_id(HOSTINGER), "sensor_readings") == \
+        "cloud:sent:smartgreenhouse-tomasoppus.tech:sensor_readings"   # short hosts stay readable
+
+
+def test_kv_refuses_keys_longer_than_the_column(tmp_path):
+    import pytest
+    (tmp_path / "pi").mkdir()
+    pi = Rig(tmp_path / "pi")
+    with pytest.raises(ValueError):
+        pi.db.kv_set("k" * 65, "x")
+    pi.db.kv_set("k" * 64, "x")
+    assert pi.db.kv_get("k" * 64) == "x"
+
+
+def test_railway_kept_as_backup_then_hostinger_gets_the_whole_history(tmp_path):
+    """The Pi's real case: Railway (long host) with the old single marks, then keep-as-backup and
+    setup of the Hostinger address."""
+    pi, a, b = _rigs(tmp_path)
+    _add_readings(pi.db, 200)
+    SyncService(pi.db, RAILWAY, TOKEN, post=a.post).sync_once()
+    _as_before_the_change(pi, RAILWAY)
+    cloud.save_config(pi.db, RAILWAY, TOKEN)
+
+    kept = cloud.keep_as_backup(pi.db, pi.settings)
+    assert kept.url == RAILWAY
+    cloud.save_config(pi.db, HOSTINGER, TOKEN)
+    svc = SyncService(pi.db, HOSTINGER, TOKEN, post=b.post, backup_url=RAILWAY, backup_token=TOKEN,
+                      backup_post=a.post)
+    a.readings_posted = 0
+    svc.run_pass()
+    assert _count(b.rig.db) == 200 and b.readings_posted == 200    # Hostinger: the whole history
+    assert a.readings_posted == 0                                   # Railway: nothing it already had
+
+
+def test_setup_straight_to_hostinger_when_railway_is_gone(tmp_path):
+    """Railway's trial ended (14 Dec 2026): setup replaces it without keep-as-backup."""
+    pi, a, b = _rigs(tmp_path)
+    _add_readings(pi.db, 120)
+    SyncService(pi.db, RAILWAY, TOKEN, post=a.post).sync_once()
+    _as_before_the_change(pi, RAILWAY)
+    cloud.save_config(pi.db, RAILWAY, TOKEN)
+    cloud.save_config(pi.db, HOSTINGER, TOKEN)
+    SyncService(pi.db, HOSTINGER, TOKEN, post=b.post).run_pass()
+    assert _count(b.rig.db) == 120 and b.readings_posted == 120

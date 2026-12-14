@@ -17,12 +17,13 @@ connection is down: the watermarks only move after the server has accepted a bat
 
 A second, backup server (``ghctl cloud keep-as-backup`` / ``setup --backup``) gets the same data in
 the same pass, after the main one; it is tried even when the main server is down. Each server has
-its own watermarks (``cloud:sent:<host>:<table>``, kept on the Pi), so a new server receives the
+its own watermarks (``cloud:sent:<host>:<table>``, a hash in place of a long host; kept on the Pi), so a new server receives the
 whole history, not only rows added after the switch (14 Dec 2026: before, one set of watermarks
 ``sync:<table>`` served whichever server was set, and a new server got no history).
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import threading
@@ -46,8 +47,17 @@ SENT_PREFIX = "cloud:sent:"   # + "<host>:<table>": highest id that server has a
 LEGACY_PREFIX = "sync:"       # before 14 Dec 2026: one watermark per table for whichever server was set
 
 
+KV_KEY_MAX = 64   # models.KeyValue.key is VARCHAR(64)
+
+
 def sent_key(server: str, table: str) -> str:
-    return f"{SENT_PREFIX}{server}:{table}"
+    """``cloud:sent:<host>:<table>``, or ``cloud:sent:#<hash>:<table>`` when the host is too long for
+    the 64-character key column (Railway's 45-character host made ``keep-as-backup`` fail on the Pi
+    with "Data too long for column 'key'", 14 Dec 2026)."""
+    key = f"{SENT_PREFIX}{server}:{table}"
+    if len(key) <= KV_KEY_MAX:
+        return key
+    return f"{SENT_PREFIX}#{hashlib.sha1(server.encode()).hexdigest()[:12]}:{table}"
 
 
 def adopt_legacy_marks(db: Database, server: str) -> int:
