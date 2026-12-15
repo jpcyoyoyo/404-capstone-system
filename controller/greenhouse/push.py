@@ -268,7 +268,7 @@ class PushService:
             self.reason = "Notifications are sent by the cloud server. Open the app from the cloud address to turn them on."
             return
         if not s.vapid_private_key:
-            self.reason = "The cloud server has no notification key yet (GH_VAPID_PRIVATE_KEY; see deploy/cloud/RAILWAY.md)."
+            self.reason = "The cloud server has no notification key yet (GH_VAPID_PRIVATE_KEY; see deploy/cloud/HOSTINGER.md, step 7)."
             return
         if not s.vapid_subject:
             self.reason = "The cloud server needs a contact for the push services (GH_VAPID_SUBJECT, e.g. mailto: or https: address)."

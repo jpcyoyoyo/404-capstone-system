@@ -132,7 +132,7 @@ Fill in `cloud.env` (you type the secrets; they never go in a chat, document or 
 | `MYSQL_PASSWORD` and the password inside `GH_DATABASE_URL` | the second one, the same in both places |
 | `GH_JWT_SECRET` | **the same as the Pi's and Railway's**. On the Pi: `sudo grep '^GH_JWT_SECRET=' /etc/greenhouse/greenhouse.env`. The same accounts and sign-ins then work on the Pi, Hostinger and Railway |
 | `GH_SYNC_TOKEN` | the `openssl rand -hex 32` value. Keep the terminal open for step 6 |
-| `GH_VAPID_PRIVATE_KEY` | the **same key as on Railway** (Railway → API service → Variables), or remove the line to leave notifications off |
+| `GH_VAPID_PRIVATE_KEY` | the **same key as on Railway** (Railway → API service → Variables), or remove the line and make a new key on the server later (step 7, *Notifications*) |
 
 Save (Ctrl+O, Enter, Ctrl+X), then start it:
 
@@ -183,12 +183,33 @@ column 'key'* (Railway's address was too long for an upload mark); pull that fix
 
 ## 7. Phones
 
-* **App address:** App Settings → **Connection** → cloud address `https://<address>`. If Hostinger
-  does not answer, the app tries Railway by itself.
-* **Notifications** belong to the address they were turned on at. On each phone, first open the
-  **Railway** address and turn **Notifications on this device** off. Then open `https://<address>`,
-  install it (Android: menu → Install app; iPhone: Share → Add to Home Screen), sign in, and turn
-  notifications on there. Otherwise both servers send the same alert twice.
+* **App address:** App Settings → **Connection** → cloud address `https://<address>` (the built-in
+  address since 14 Dec 2026, so a new APK needs nothing typed). A backup server is tried only if
+  `BACKUP_CLOUD_URL` is set (empty since Railway's trial ended).
+* **Notifications: the key (once, on the VPS).** Skip this if `cloud.env` already has Railway's key.
+  The key is made on the server and written straight into `cloud.env`, so it never shows on the
+  screen:
+
+  ```
+  cd /opt/greenhouse/deploy/cloud
+  grep -c '^GH_VAPID_PRIVATE_KEY=.\{40,\}' cloud.env       # 1 = a key is already set: stop here
+  sed -i '/^GH_VAPID_PRIVATE_KEY=/d' cloud.env              # remove an empty or placeholder line
+  docker compose exec -T api greenhouse push keys | grep '^GH_VAPID_PRIVATE_KEY=' >> cloud.env
+  grep -c '^GH_VAPID_PRIVATE_KEY=.\{40,\}' cloud.env       # must print 1
+  docker compose up -d --force-recreate api
+  docker compose logs api --tail 30 | grep -i push          # "push notifications on (public key …)"
+  ```
+
+  The contact the push services see is `https://<address>` (from `GH_DOMAIN`). Keep this key for
+  good: every phone's subscription is tied to it, and a new key means every phone turns
+  notifications on again. It is a secret, like the rest of `cloud.env`.
+* **Notifications: each phone.** Notifications belong to the address they were turned on at.
+  Open `https://<address>` in Chrome (Android) or Safari (iPhone/iPad, iOS 16.4 or later), install
+  it (Android: menu → **Install app**; iPhone: Share → **Add to Home Screen**), open it from the
+  home screen, sign in, then **App Settings → Notifications**: turn on **Notifications on this
+  device**, allow when asked, choose **All alerts** or **Urgent only**, and tap **Send a test**.
+  The Android APK and the Pi's own http address cannot receive them (App Settings says so). If a
+  phone had them on at the Railway address, that subscription is simply gone with Railway.
 
 ## 8. Keeping it running
 
