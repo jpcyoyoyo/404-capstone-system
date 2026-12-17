@@ -33,6 +33,8 @@ REASON_TEXT = {
     "CONTROLLER_TIMEOUT": "the control service did not answer, so nothing was changed. Check it is running (journalctl -u greenhouse-control)",
     "REMOTE_READ_ONLY": "devices can only be controlled on the greenhouse network for now",
     "ACTUATOR_FAULT": "the controller could not drive its output",
+    # 17 Dec 2026: debug mode keeps greenhouse-control stopped (greenhouse/debugmode.py)
+    "DEBUG_MODE": "debug mode is on, so the control service is stopped for testing. End it on the Pi with: sudo ghctl debug off",
 }
 
 # Short words for a lockout inside a longer line ("safety lock: reservoir water too low").

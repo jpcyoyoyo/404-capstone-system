@@ -36,7 +36,7 @@ const ConnectionEditor: React.FC<{ compact?: boolean }> = ({ compact }) => {
     const res = await conn.test(rows[i].url);
     setResults(r => ({
       ...r,
-      [i]: res.ok ? `✓ Reachable${res.role === 'cloud' ? ' (cloud)' : ''}${res.controllerOnline === false ? ' · control service down' : ''}` : '✗ No answer',
+      [i]: res.ok ? `✓ Reachable${res.role === 'cloud' ? ' (cloud)' : ''}${res.debugMode ? ' · debug mode (control stopped)' : res.controllerOnline === false ? ' · control service down' : ''}` : '✗ No answer',
     }));
   };
 

@@ -232,13 +232,16 @@ export interface ZoneSummary {
   zones: Record<string, { median: number | null; valid: number; total: number }>;
 }
 
+/** Debug mode (sudo ghctl debug on, 17 Dec 2026): the control and sensor services are stopped on purpose. */
+export interface DebugMode { on: true; since: string | null; by: string | null; note: string | null }
+
 export interface LiveSnapshot {
   greenhouse_id: string;
   server_time: string;
   active_stage: string;
   active_preset?: ActivePreset | null;
   stage_schedule?: StageSchedule;
-  controller: { online: boolean; ts: string | null; network_mode?: string; nodes?: Record<string, boolean> };
+  controller: { online: boolean; ts: string | null; network_mode?: string; nodes?: Record<string, boolean>; debug_mode?: DebugMode | null };
   readings: Record<string, Reading>;
   zones: Record<string, ZoneSummary>;
   actuators: Record<string, ActuatorState>;

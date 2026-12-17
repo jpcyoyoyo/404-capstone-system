@@ -59,12 +59,12 @@ export function normaliseBase(url: string): string {
 }
 
 /** GET /health with a short timeout — used to pick the controller address that answers. */
-export async function probe(base: string, ms = 2500): Promise<{ ok: boolean; role?: string; controllerOnline?: boolean }> {
+export async function probe(base: string, ms = 2500): Promise<{ ok: boolean; role?: string; controllerOnline?: boolean; debugMode?: boolean }> {
   try {
     const r = await fetchWithTimeout(`${base}/health`, { method: 'GET' }, ms);
     if (!r.ok) return { ok: false };
     const j = await r.json();
-    return { ok: true, role: j.role, controllerOnline: j.controller_online };
+    return { ok: true, role: j.role, controllerOnline: j.controller_online, debugMode: !!j.debug_mode };
   } catch {
     return { ok: false };
   }

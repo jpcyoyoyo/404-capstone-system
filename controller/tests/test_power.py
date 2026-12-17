@@ -175,6 +175,7 @@ def test_fmt_duration():
 
 def test_manual_add_and_table_race(tmp_path):
     from greenhouse.power import add_manual, ensure_table, list_events
+    from greenhouse.timeutil import utcnow
     db = Database(f"sqlite:///{tmp_path}/m.db")
     db.create_all()
     ensure_table(db)
@@ -184,7 +185,9 @@ def test_manual_add_and_table_race(tmp_path):
     assert ev.kind == "outage" and abs(ev.duration_s - 360) < 1
     assert ev.message.endswith("(recorded by hand).")          # the note is not squeezed into the message
     assert ev.detail["note"] == note                            # it is kept whole here
-    assert [e.id for e in list_events(db, 30)] == [ev.id]
+    # The window counts back from today, not from NOW: reach back far enough (failed from 17 Dec 2026 on)
+    days = (utcnow() - NOW).days + 30
+    assert [e.id for e in list_events(db, days)] == [ev.id]
 
 
 def test_clip_keeps_whole_words():

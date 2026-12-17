@@ -12,7 +12,7 @@ import mqtt, { MqttClient } from 'mqtt';
 import { ApiError, type ApiClient } from '../api/client';
 import { REGISTRY_META } from '../contract/registry.generated';
 import type {
-  ActivePreset, ActuatorState, AlertItem, GreenhouseMeta, LiveSnapshot, MqttInfo, Reading, StageSchedule, Threshold, ZoneSummary,
+  ActivePreset, ActuatorState, AlertItem, DebugMode, GreenhouseMeta, LiveSnapshot, MqttInfo, Reading, StageSchedule, Threshold, ZoneSummary,
 } from '../contract/types';
 import { useAuth } from '../contexts/AuthContext';
 import { useConnection } from '../contexts/ConnectionContext';
@@ -60,6 +60,7 @@ export const LiveProvider: React.FC<{ children: ReactNode; override?: LiveOverri
   const [openAlerts, setOpenAlerts] = useState<AlertItem[]>([]);
   const [unackedCount, setUnacked] = useState(0);
   const [controllerOnline, setOnline] = useState(false);
+  const [debugMode, setDebugMode] = useState<DebugMode | null>(cached?.snapshot.controller.debug_mode ?? null);
   const [nodes, setNodes] = useState<Record<string, boolean>>({});
   const [lastUpdate, setLastUpdate] = useState<string | null>(cached?.snapshot.server_time ?? null);
   const [ready, setReady] = useState(!!cached);
@@ -96,6 +97,7 @@ export const LiveProvider: React.FC<{ children: ReactNode; override?: LiveOverri
     setCtrlZones(snap.zones);
     setActuators(snap.actuators);
     setOnline(snap.controller.online);
+    setDebugMode(snap.controller.debug_mode ?? null);
     setNodes(snap.controller.nodes ?? {});
     setLastUpdate(snap.server_time);
     if (snap.active_stage !== stageRef.current) setStage(snap.active_stage);
@@ -296,12 +298,12 @@ export const LiveProvider: React.FC<{ children: ReactNode; override?: LiveOverri
   const link = auth.isKiosk && !override ? 'local' : conn.link;
   const value: GreenhouseData = {
     mode: 'live', link, ready, error, streaming, lastUpdate,
-    controllerOnline: !!api && controllerOnline, nodes,
+    controllerOnline: !!api && controllerOnline, debugMode, nodes,
     meta: { ...meta, active_stage: stage, active_preset: activePreset },
     readings, zones, metrics, actuators,
     activeStageId: stage, stageSchedule: schedule, thresholds: thrMap, activePreset, openAlerts, unackedCount,
     energy: null,
-    canCommand: !!api && controllerOnline && (link === 'local' || !!meta.capabilities.remote_commands),
+    canCommand: !!api && controllerOnline && !debugMode && (link === 'local' || !!meta.capabilities.remote_commands),
     sendCommand, setActiveStage, setStageSchedule, refresh, reloadAlerts: loadAlerts, data,
   };
   return <GreenhouseContext.Provider value={value}>{children}</GreenhouseContext.Provider>;

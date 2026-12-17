@@ -16,7 +16,8 @@ wiring AND the registry agree. Used by the Component Assembly Procedures (Sectio
   greenhouse hw clear-sim-calibrations       remove the simulator's calibration constants (before real sensors)
 
 Stop greenhouse-sensors and greenhouse-control before using outputs or the same sensors
-(`sudo systemctl stop greenhouse-control greenhouse-sensors`): two programs cannot own a GPIO.
+(`sudo ghctl debug on`, which keeps them stopped across restarts until `sudo ghctl debug off`;
+or `sudo systemctl stop greenhouse-control greenhouse-sensors`): two programs cannot own a GPIO.
 """
 from __future__ import annotations
 
@@ -47,7 +48,8 @@ def _services_running() -> list[str]:
 def _guard(force: bool) -> None:
     running = _services_running()
     if running and not force:
-        sys.exit(f"Stop {', '.join(running)} first:  sudo systemctl stop {' '.join(running)}\n"
+        sys.exit(f"Stop {', '.join(running)} first:  sudo ghctl debug on   (keeps them stopped, also after a restart;\n"
+                 f"end it with sudo ghctl debug off), or for now only:  sudo systemctl stop {' '.join(running)}\n"
                  "(or pass --force if you know they are not using this device)")
 
 

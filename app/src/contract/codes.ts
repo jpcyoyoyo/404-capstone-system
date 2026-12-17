@@ -31,7 +31,12 @@ export const REASON_TEXT: Record<string, string> = {
   TIMEOUT: 'The dose took longer than the time limit and was stopped.',
   NO_DOSER: 'The dosing pump is not available on this controller.',
   MANUAL_ONLY: 'This valve is turned by hand.',
+  DEBUG_MODE: 'Debug mode is on, so the control service is stopped for testing. End it on the Pi with: sudo ghctl debug off.',
 };
+
+/** Debug mode banner — same words as BANNER in controller/greenhouse/debugmode.py. */
+export const DEBUG_MODE_TEXT = 'Automatic control and the sensor readings are stopped for testing. Watering, ventilation and dosing do not run.';
+export const DEBUG_MODE_END = 'To end it, on the Pi: sudo ghctl debug off';
 
 /** Short words for a lockout, for pills and narrow tiles. */
 export const LOCK_SHORT: Record<string, string> = {
@@ -93,7 +98,7 @@ const CODE_WORDS: Record<string, string> = {
   NO_OPEN_VALVE: 'no valve open', DOSING: 'a dose is running', FERTIGATION_GATED: 'fertilizer held back (soil wet or EC high)',
   FERTIGATION_GATED_SOIL: 'fertilizer held back (soil already wet)', FERTIGATION_GATED_EC: 'fertilizer held back (EC already high)',
   MANUAL_OVERRIDE: 'manual command', ESTOP: 'emergency stop', EXPIRED: 'command arrived too late',
-  CONTROLLER_TIMEOUT: 'control service did not answer', ACTUATOR_FAULT: 'output failed',
+  CONTROLLER_TIMEOUT: 'control service did not answer', ACTUATOR_FAULT: 'output failed', DEBUG_MODE: 'debug mode on',
 };
 
 /** Activity-log text with any leftover machine codes turned into words. Lines written before

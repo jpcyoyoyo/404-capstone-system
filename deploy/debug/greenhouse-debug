@@ -1,0 +1,85 @@
+#!/bin/bash
+# Debug mode for bench and wiring checks (added 17 Dec 2026). Run through ghctl, as root:
+#
+#   sudo ghctl debug on [note]   stop greenhouse-control and greenhouse-sensors and keep them stopped,
+#                                even after a restart, so `ghctl hw …` can use the pins
+#   sudo ghctl debug off         start them again: automatic control resumes
+#   sudo ghctl debug             show whether it is on
+#
+# Installed by pi-setup.sh as /usr/local/sbin/greenhouse-debug (root-owned: it runs systemctl).
+# The flag file is what the two service units check (ConditionPathExists=!/etc/greenhouse/debug-mode).
+# The app and the display show a banner while it is on (greenhouse/debugmode.py).
+set -u
+
+FLAG=/etc/greenhouse/debug-mode
+SERVICES=(greenhouse-control greenhouse-sensors)
+DEST=/opt/greenhouse
+
+if [[ $(id -u) -ne 0 ]]; then
+  echo "Run it with sudo:  sudo ghctl debug ${*:-}"
+  exit 1
+fi
+
+# Copy the state into the database (the cloud server, the audit log) as the service account.
+record() {
+  ( set -a; . /etc/greenhouse/greenhouse.env; set +a
+    cd "$DEST/controller" && sudo -E -u greenhouse "$DEST/venv/bin/greenhouse" debug-record "$@" ) \
+    || echo "  (not recorded in the database; the Pi's app and display still show it, the cloud may not)"
+}
+
+states() {
+  for s in "${SERVICES[@]}"; do printf '  %-20s %s\n' "$s" "$(systemctl is-active "$s" 2>/dev/null)"; done
+}
+
+cmd=${1:-status}
+[[ $# -gt 0 ]] && shift
+
+case "$cmd" in
+  on)
+    note="${*:-}"
+    by="${SUDO_USER:-root}"
+    since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    if [[ -f $FLAG ]]; then echo "Debug mode is already on."; states; exit 0; fi
+    # JSON written by Python so a note with quotes cannot break it
+    NOTE="$note" BY="$by" SINCE="$since" python3 -c \
+      'import json, os; print(json.dumps({"since": os.environ["SINCE"], "by": os.environ["BY"], "note": os.environ["NOTE"][:120]}))' \
+      > "$FLAG"
+    chmod 644 "$FLAG"
+    echo "Stopping ${SERVICES[*]} (every output switches off) …"
+    systemctl stop "${SERVICES[@]}"
+    record on --by "$by" --note "$note" --since "$since"
+    echo
+    echo "DEBUG MODE ON. Automatic control and sensor readings stay stopped, even after a restart."
+    states
+    echo "The app and the display show a banner. Use the bench commands now, e.g.:"
+    echo "  sudo ghctl hw list      sudo ghctl hw relay IN6 --seconds 2      sudo ghctl hw read ph_01"
+    echo "End it with:  sudo ghctl debug off"
+    ;;
+  off)
+    if [[ ! -f $FLAG ]]; then echo "Debug mode is already off."; states; exit 0; fi
+    rm -f "$FLAG"
+    record off --by "${SUDO_USER:-root}"
+    echo "Starting ${SERVICES[*]} …"
+    systemctl start "${SERVICES[@]}"
+    sleep 5
+    echo
+    echo "DEBUG MODE OFF. Automatic control resumes (outputs start from off, as after a restart)."
+    states
+    failed=0
+    for s in "${SERVICES[@]}"; do systemctl is-active --quiet "$s" || failed=1; done
+    [[ $failed -eq 1 ]] && echo "A service did not start: journalctl -u greenhouse-control -n 50"
+    ;;
+  status|"")
+    if [[ -f $FLAG ]]; then
+      echo "Debug mode: ON  ($(cat "$FLAG"))"
+      echo "End it with:  sudo ghctl debug off"
+    else
+      echo "Debug mode: off"
+    fi
+    states
+    ;;
+  *)
+    echo "Usage: sudo ghctl debug [on [note] | off | status]"
+    exit 2
+    ;;
+esac

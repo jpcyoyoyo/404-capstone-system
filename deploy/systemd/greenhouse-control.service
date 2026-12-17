@@ -3,6 +3,8 @@ Description=Greenhouse control loop (thresholds, interlocks, arbitration, actuat
 After=greenhouse-sensors.service
 Wants=greenhouse-sensors.service
 Requires=mosquitto.service
+# Debug mode (sudo ghctl debug on, deploy/debug/greenhouse-debug): stays stopped while this file exists
+ConditionPathExists=!/etc/greenhouse/debug-mode
 
 [Service]
 Type=simple

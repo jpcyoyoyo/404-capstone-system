@@ -8,7 +8,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useConnection } from '../contexts/ConnectionContext';
 import { useCommand } from '../components/useCommand';
 import type { Quality, UserItem } from '../contract/types';
-import { fmtDateTime, timeAgo, untilText } from '../components/format';
+import { debugModeLine, fmtDateTime, timeAgo, untilText } from '../components/format';
 import { plainDetail } from '../contract/codes';
 import CloudSetup, { type CloudFns } from '../components/CloudSetup';
 
@@ -143,7 +143,7 @@ const Diagnostics: React.FC = () => {
   const bad = installed.filter(s => gh.readings[s.id]?.quality !== 'VALID');
   const rows: [string, string][] = [
     ['Data source', gh.mode === 'demo' ? 'Demo simulation' : `${gh.link}${conn.activeBase ? ` · ${conn.activeBase}` : ''}`],
-    ['Control service', gh.controllerOnline ? 'running' : 'not reporting'],
+    ['Control service', gh.debugMode ? `stopped — debug mode ${debugModeLine(gh.debugMode)}`.trim() : gh.controllerOnline ? 'running' : 'not reporting'],
     ['Live updates', gh.streaming ? 'MQTT (WebSocket)' : 'polling every 5 s'],
     ['Last update', `${fmtDateTime(gh.lastUpdate)} (${timeAgo(gh.lastUpdate)})`],
     ['Network mode', gh.meta.network_mode ?? '—'],

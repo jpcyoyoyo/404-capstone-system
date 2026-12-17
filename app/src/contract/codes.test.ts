@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { commandError, commandRefusal, eventAction, plainDetail, waitText } from './codes';
+import { commandError, commandRefusal, DEBUG_MODE_END, eventAction, plainDetail, reasonText, waitText } from './codes';
+import { debugModeLine } from '../components/format';
 
 describe('plain words for refused commands', () => {
   it('uses the controller sentence and keeps when to try again', () => {
@@ -20,6 +21,15 @@ describe('plain words for refused commands', () => {
     expect(plainDetail('pump interlock: LOW_WATER')).toBe('pump interlock: reservoir too low');
     expect(eventAction('CMD_ON')).toBe('command: on');
     expect(eventAction('SUPPRESSED')).toBe('held back');
+  });
+
+  it('explains debug mode without a bare code (17 Dec 2026)', () => {
+    expect(reasonText('DEBUG_MODE')).toMatch(/^Debug mode is on, so the control service is stopped for testing/);
+    expect(reasonText('DEBUG_MODE')).toContain('sudo ghctl debug off');
+    expect(DEBUG_MODE_END).toContain('sudo ghctl debug off');
+    expect(commandRefusal('DEBUG_MODE', null, 'Grow lights', 'ON').text).not.toContain('DEBUG_MODE');
+    expect(debugModeLine({ on: true, since: null, by: 'jp', note: 'servo wiring' })).toBe('by jp — servo wiring');
+    expect(debugModeLine({ on: true, since: null, by: null, note: null })).toBe('');
   });
 
   it('explains send errors', () => {

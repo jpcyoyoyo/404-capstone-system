@@ -12,6 +12,8 @@
   cloud remove-backup      stop sending to the backup server
   cloud resend [--backup]  send that server the whole history again (after its database was emptied)
   stage                    the growth stage and its schedule
+  debug-status             whether debug mode is on (turn it on/off with: sudo ghctl debug on|off)
+  debug-record on|off      used by greenhouse-debug: copy the state to the database and the audit log
 """
 from __future__ import annotations
 
@@ -173,6 +175,12 @@ def main(argv: list[str] | None = None) -> None:
     pa.add_argument("--went", default=None, help='when the power went, e.g. "2026-11-17 05:31:10" (omit if unknown)')
     pa.add_argument("--back", required=True, help='when it came back, e.g. "2026-11-17 05:36:50"')
     pa.add_argument("--note", default="", help="where the times came from")
+    sub.add_parser("debug-status", help="is debug mode on? (sudo ghctl debug on|off switches it)")
+    dr = sub.add_parser("debug-record", help=argparse.SUPPRESS)
+    dr.add_argument("state", choices=["on", "off"])
+    dr.add_argument("--by", default="")
+    dr.add_argument("--note", default="")
+    dr.add_argument("--since", default=None)
     from . import hwcheck
     hwcheck.add_parser(sub)
     args = p.parse_args(argv)
@@ -214,6 +222,22 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.cmd == "power":
         _power_cli(args, settings, reg, db)
+        return
+
+    if args.cmd in ("debug-status", "debug-record"):
+        from . import debugmode
+        if args.cmd == "debug-record":
+            debugmode.record(db, args.state == "on", by=args.by, note=args.note, since=args.since)
+            print(f"debug mode {args.state}: recorded for the app, the display and the cloud server")
+            return
+        st = debugmode.status(db, settings.role)
+        if not st:
+            print("debug mode: off (automatic control runs)")
+        else:
+            print(f"debug mode: ON since {st['since'] or 'unknown'}" + (f" by {st['by']}" if st["by"] else "")
+                  + (f" — {st['note']}" if st["note"] else ""))
+            print("  greenhouse-control and greenhouse-sensors stay stopped, even after a restart.")
+            print("  End it with: sudo ghctl debug off")
         return
 
     if args.cmd == "stage":

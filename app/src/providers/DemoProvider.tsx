@@ -106,7 +106,7 @@ export const DemoProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   const value: GreenhouseData = {
     mode: 'demo', link: 'demo', ready: true, error: null, streaming: true,
-    lastUpdate: new Date(snap.now).toISOString(), controllerOnline: true, nodes: { node_a: true, node_b: true },
+    lastUpdate: new Date(snap.now).toISOString(), controllerOnline: true, debugMode: null, nodes: { node_a: true, node_b: true },
     meta: { ...engine.meta, active_stage: snap.stage, active_preset: activePreset },
     readings: snap.readings, zones, metrics, actuators: snap.actuators,
     activeStageId: snap.stage, stageSchedule, thresholds, activePreset, openAlerts, unackedCount,

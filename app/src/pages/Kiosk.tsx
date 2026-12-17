@@ -27,8 +27,8 @@ import { useGreenhouse } from '../providers/GreenhouseProvider';
 import { formatMetric, METRIC_INFO } from '../providers/metrics';
 import type { MetricKey } from '../providers/types';
 import { METRIC_ICON, ACTUATOR_ICON, statusColor } from '../components/display';
-import { alertTitle, LOCK_SHORT, reasonText } from '../contract/codes';
-import { fmtTime, timeAgo, untilText } from '../components/format';
+import { alertTitle, DEBUG_MODE_END, DEBUG_MODE_TEXT, LOCK_SHORT, reasonText } from '../contract/codes';
+import { debugModeLine, fmtTime, timeAgo, untilText } from '../components/format';
 import { scheduleLine } from '../providers/stageSchedule';
 import { FlashBox, LiveValue } from '../components/motion';
 import KioskNetwork from '../components/KioskNetwork';
@@ -164,6 +164,7 @@ const KioskView: React.FC<ViewProps> = ({ base, kioskApi, interactive = false, o
   const stale = gh.lastUpdate ? Date.now() - Date.parse(gh.lastUpdate) > 120_000 : true;
   const status = gh.mode === 'demo' ? { t: 'DEMO — SIMULATED DATA', c: '#f59e0b' }
     : !gh.ready ? { t: 'CONNECTING…', c: '#94a3b8' }
+    : gh.debugMode ? { t: 'DEBUG MODE — CONTROL STOPPED', c: '#f59e0b' }
     : !gh.controllerOnline || stale ? { t: 'CONTROLLER NOT REPORTING', c: '#ef4444' }
     : { t: gh.streaming ? 'LIVE' : 'UPDATING', c: '#22c55e' };
 
@@ -209,6 +210,14 @@ const KioskView: React.FC<ViewProps> = ({ base, kioskApi, interactive = false, o
           )}
         </div>
       </div>
+
+      {gh.debugMode && (
+        <div className="sg-banner-warn" data-testid="kiosk-debug-banner"
+          style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '1vw', padding: '1vh 1.2vw', fontSize: fz(15), lineHeight: 1.35 }}>
+          <span className="sg-pill sg-pill-warn" style={{ fontSize: fz(13), flexShrink: 0 }}>DEBUG MODE</span>
+          <span><b>{debugModeLine(gh.debugMode) || 'On'}.</b> {DEBUG_MODE_TEXT} {DEBUG_MODE_END}</span>
+        </div>
+      )}
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '1.5vw', flex: 1 }}>
         {TILES.map(k => {

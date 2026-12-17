@@ -34,6 +34,8 @@ from ..models import (Actuator, ActuatorEvent, Alert, AuditLog, Calibration, Com
                       ThresholdPreset, User)
 from ..registry import PARAMS, Registry
 from .. import cloud as cloudmod
+from .. import debugmode
+from .. import messages as M
 from .. import netctl
 from .. import presets as presetmod
 from .. import push as pushmod
@@ -476,7 +478,15 @@ def create_app(settings: Settings, reg: Registry, db: Database, bus: Bus, networ
         if st.get("ts"):
             age = (utcnow() - (parse_iso(st["ts"]) or utcnow())).total_seconds()
         return {"ok": True, "role": settings.role, "version": __version__, "controller_online": bool(st.get("online")),
-                "controller_status_age_s": age, "server_time": iso(utcnow())}
+                "controller_status_age_s": age, "debug_mode": debug_mode(), "server_time": iso(utcnow())}
+
+    def debug_mode() -> dict | None:
+        """Debug mode (sudo ghctl debug on): control and sensors stopped on purpose (greenhouse/debugmode.py)."""
+        try:
+            return debugmode.status(db, settings.role)
+        except Exception:   # never let a bad flag file break the live view
+            log.exception("could not read the debug-mode state")
+            return None
 
     def sensor_rows() -> dict[str, Sensor]:
         with db.session() as s:
@@ -579,7 +589,7 @@ def create_app(settings: Settings, reg: Registry, db: Database, bus: Bus, networ
         return {"greenhouse_id": reg.greenhouse_id, "server_time": iso(utcnow()), "active_stage": db.kv_get(DEFAULT_STAGE_KEY),
                 "active_preset": presetmod.active_info(db), "stage_schedule": stagemod.info(db, reg),
                 "controller": {"online": st.get("online", False), "ts": st.get("ts"), "network_mode": st.get("network_mode"),
-                               "nodes": st.get("nodes", {})},
+                               "nodes": st.get("nodes", {}), "debug_mode": debug_mode()},
                 "readings": readings, "zones": zone_summary(readings), "actuators": actuators_live(),
                 "alerts_open": open_alert_count()}
 
@@ -636,6 +646,17 @@ def create_app(settings: Settings, reg: Registry, db: Database, bus: Bus, networ
         if body.action == "ESTOP" and aid != "all":
             raise HTTPException(400, "ESTOP is sent to /actuator/all/command")
         issued = parse_iso(body.ts) or now
+        if debug_mode():
+            # Nothing is listening for commands: say why at once instead of waiting for the timeout.
+            name = "Emergency stop" if aid == "all" else reg.actuator(aid).name
+            msg = M.refusal(name, body.action, "DEBUG_MODE")
+            with db.session() as s:
+                if s.get(Command, body.cmd_id) is None:
+                    s.add(Command(cmd_id=body.cmd_id, actuator_id=aid, action=body.action, duration_s=body.duration_s,
+                                  target_g=body.target_g, circuit=body.circuit, issued_by=user["email"], reason=body.reason,
+                                  status="REJECTED", status_reason="DEBUG_MODE", message=msg, issued_at=issued,
+                                  received_at=now, resolved_at=now))
+            return {"cmd_id": body.cmd_id, "status": "REJECTED", "reason": "DEBUG_MODE", "message": msg, "ts": iso(now)}
         with db.session() as s:
             existing = s.get(Command, body.cmd_id)
             if existing is not None:

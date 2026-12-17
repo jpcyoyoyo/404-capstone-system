@@ -162,11 +162,14 @@ say "Command-line helper: sudo ghctl <command>  (e.g. sudo ghctl hw list)"
 cat > /usr/local/bin/ghctl <<'EOS'
 #!/bin/sh
 # Runs the greenhouse command line as the service account, with the service settings loaded.
+# `ghctl debug on|off` stops or starts services, so it runs as root (deploy/debug/greenhouse-debug).
+if [ "${1:-}" = "debug" ]; then shift; exec /usr/local/sbin/greenhouse-debug "$@"; fi
 set -a; . /etc/greenhouse/greenhouse.env; set +a
 cd /opt/greenhouse/controller
 exec sudo -E -u greenhouse /opt/greenhouse/venv/bin/greenhouse "$@"
 EOS
 chmod 755 /usr/local/bin/ghctl
+install -o root -g root -m 755 "$REPO/deploy/debug/greenhouse-debug" /usr/local/sbin/greenhouse-debug
 
 say "Services"
 for u in greenhouse-sensors greenhouse-control greenhouse-api greenhouse-sync greenhouse-simnodes; do
@@ -182,6 +185,10 @@ systemctl daemon-reload
 systemctl enable --now greenhouse-sensors greenhouse-control greenhouse-api
 # enable --now leaves a running service on the old code: restart so the new code and unit settings load
 systemctl restart greenhouse-sensors greenhouse-control greenhouse-api
+# Debug mode (sudo ghctl debug on): the two units refuse to start while the flag file is there
+if [[ -f "$ETC/debug-mode" ]]; then
+  echo "DEBUG MODE IS ON: greenhouse-control and greenhouse-sensors stay stopped. Resume with: sudo ghctl debug off"
+fi
 if [[ $SIM -eq 1 ]]; then systemctl enable --now greenhouse-simnodes; else systemctl disable --now greenhouse-simnodes 2>/dev/null || true; fi
 # The cloud server is required: sync always runs and raises an alert until a server is set up.
 systemctl enable --now greenhouse-sync
@@ -232,3 +239,4 @@ echo "API and app:  http://greenhouse.local:8000   (or http://$IP:8000)"
 echo "Kiosk page:   http://localhost:8000/kiosk"
 echo "API docs:     http://$IP:8000/docs"
 echo "Check:        systemctl status 'greenhouse-*'   ·   journalctl -u greenhouse-control -f"
+echo "Debug mode:   sudo ghctl debug on | off   (control and sensors stopped, also after a restart)"

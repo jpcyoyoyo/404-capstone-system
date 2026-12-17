@@ -54,9 +54,10 @@ const PersistentHeader: React.FC<PersistentHeaderProps> = ({
 
         <IonButtons slot="end" className="sg-hdr-end">
           <div className="sg-hdr-status">
-            <div style={{ fontSize: 10, color: LINK_COLOR[link], fontWeight: 600, whiteSpace: 'nowrap' }}>
+            <div style={{ fontSize: 10, color: gh.debugMode ? '#f59e0b' : LINK_COLOR[link], fontWeight: 600, whiteSpace: 'nowrap' }}>
               <span className={`sg-live-dot${gh.streaming && link !== 'offline' ? ' on' : ''}`} />
-              {gh.link === 'local' && !gh.controllerOnline ? 'Controller down'
+              {gh.debugMode ? 'Debug mode'
+                : gh.link === 'local' && !gh.controllerOnline ? 'Controller down'
                 : link === 'demo' ? <><span className="sg-hdr-time-full">Demo mode</span><span className="sg-hdr-time-short">Demo</span></> : LINK_LABEL[link]}
             </div>
             {e && gh.meta.capabilities.energy && (

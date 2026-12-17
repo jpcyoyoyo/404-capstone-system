@@ -3,7 +3,7 @@
 // DemoProvider (an in-app simulation of the same controller). Pages consume it through
 // useGreenhouse() and only look at `mode`/`link` to label what they show.
 import type {
-  Ack, ActuatorState, AlertItem, AuditEntry, CalibrationBody, CalibrationEntry, CommandRequest, EventEntry,
+  Ack, ActuatorState, AlertItem, DebugMode, AuditEntry, CalibrationBody, CalibrationEntry, CommandRequest, EventEntry,
   ActivePreset, CloudState, CloudTest, FertilizerReport, GreenhouseMeta, HistoryResult, PresetBands, PresetList, Reading,
   StageSchedule, Threshold, ThresholdPreset, UserItem, WaterDay, ZoneSummary,
 } from '../contract/types';
@@ -89,6 +89,8 @@ export interface GreenhouseData {
   streaming: boolean;
   lastUpdate: string | null;
   controllerOnline: boolean;
+  /** Debug mode on the Pi (sudo ghctl debug on): control and sensors stopped on purpose; null when off. */
+  debugMode: DebugMode | null;
   nodes: Record<string, boolean>;
 
   meta: GreenhouseMeta;

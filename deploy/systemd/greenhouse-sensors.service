@@ -3,6 +3,8 @@ Description=Greenhouse sensors (node ingest, local sensors, quality flags)
 After=network-online.target mosquitto.service greenhouse-db.service
 Wants=network-online.target
 Requires=mosquitto.service
+# Debug mode (sudo ghctl debug on, deploy/debug/greenhouse-debug): stays stopped while this file exists
+ConditionPathExists=!/etc/greenhouse/debug-mode
 
 [Service]
 Type=simple

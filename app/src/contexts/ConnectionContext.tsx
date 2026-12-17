@@ -32,7 +32,7 @@ interface ConnectionApi extends ConnectionSettings {
   setCloudUrl: (u: string) => void;
   resolve: () => Promise<{ link: Link; base: string | null }>;
   /** Probe one address without saving it (for the pairing screen). */
-  test: (url: string) => Promise<{ ok: boolean; role?: string; controllerOnline?: boolean; base: string }>;
+  test: (url: string) => Promise<{ ok: boolean; role?: string; controllerOnline?: boolean; debugMode?: boolean; base: string }>;
 }
 
 const STORAGE_KEY = 'sg-connection';

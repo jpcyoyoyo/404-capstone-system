@@ -30,6 +30,7 @@ export function useCommand() {
   }, []);
 
   const blocked: string | null = !isAdmin ? 'Your account can view but not control.'
+    : gh.debugMode ? reasonText('DEBUG_MODE')
     : !gh.canCommand ? (gh.link === 'remote' ? reasonText('REMOTE_READ_ONLY')
       : gh.link === 'local' && !gh.controllerOnline ? 'The control service is not running, so commands cannot be carried out.'
       : 'Not connected to the controller.')

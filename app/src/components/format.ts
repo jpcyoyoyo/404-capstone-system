@@ -1,4 +1,11 @@
 // Small display helpers shared by the pages.
+import type { DebugMode } from '../contract/types';
+
+/** Debug mode in a few words: 'since 12:20 by jp — checking relay IN6'. */
+export function debugModeLine(d: DebugMode): string {
+  return [d.since ? `since ${fmtTime(d.since)}` : '', d.by ? `by ${d.by}` : ''].filter(Boolean).join(' ') + (d.note ? ` — ${d.note}` : '');
+}
+
 export function fmtTime(isoTs: string | null | undefined, withSeconds = false): string {
   if (!isoTs) return '—';
   const d = new Date(isoTs);

@@ -449,6 +449,21 @@ class PushService:
             if was is None and age > FORGET_AFTER:
                 return None             # first look at a controller long silent: nothing new to report
             mins = int(age.total_seconds() // 60)
+            from . import debugmode
+            dbg = debugmode.read_kv(self.db)
+            if dbg:   # stopped on purpose (sudo ghctl debug on): say so instead of "lost power or internet"
+                since = parse_iso(dbg["since"]) if dbg.get("since") else None
+                who = f" by {dbg['by']}" if dbg.get("by") else ""
+                note = f" ({dbg['note']})" if dbg.get("note") else ""
+                msg = Message(
+                    title="Greenhouse controller in debug mode",
+                    body=(f"Automatic control was stopped on the Pi for testing{who}"
+                          f"{f' at {self._hm(since)}' if since else ''}{note}. Watering, ventilation and dosing do not "
+                          "run until it is ended on the Pi with: sudo ghctl debug off"),
+                    severity="high", tag="controller-status", url="/tabs/dashboard",
+                    icon=f"{ICON_DIR}controller-offline.png")
+                self.notify(msg)
+                return msg
             msg = Message(
                 title="Greenhouse controller not reporting",
                 body=(f"Nothing from the greenhouse controller since {self._hm(ts)} ({mins} min). The greenhouse may "
