@@ -33,13 +33,19 @@ REASON_TEXT = {
     "CONTROLLER_TIMEOUT": "the control service did not answer, so nothing was changed. Check it is running (journalctl -u greenhouse-control)",
     "REMOTE_READ_ONLY": "devices can only be controlled on the greenhouse network for now",
     "ACTUATOR_FAULT": "the controller could not drive its output",
+    # 18 Dec 2026: the lights and the exhaust fan stay off while the pressure washer runs
+    "WASHER_RUNNING": "the pressure washer is running, and the grow lights and the exhaust fan stay off until it stops. They come back on automatic after watering",
     # 17 Dec 2026: debug mode keeps greenhouse-control stopped (greenhouse/debugmode.py)
     "DEBUG_MODE": "debug mode is on, so the control service is stopped for testing. End it on the Pi with: sudo ghctl debug off",
 }
 
 # Short words for a lockout inside a longer line ("safety lock: reservoir water too low").
 LOCK_WORD = {"LOW_WATER": "reservoir water too low", "FLOAT_SWITCH_FAULT": "float switch not reading",
-             "DOSING": "a dose is running", "NOT_INSTALLED": "not installed"}
+             "DOSING": "a dose is running", "NOT_INSTALLED": "not installed",
+             "WASHER_RUNNING": "off while the pressure washer runs"}
+
+# Reason on the activity log when the lights or the exhaust fan are switched off for the washer.
+WASHER_REASON = "pressure washer running — kept off until watering ends"
 
 # What a refused command would have done, for the start of the sentence.
 VERB = {"ON": "not switched on", "OFF": "not switched off", "AUTO": "not returned to automatic",

@@ -25,7 +25,8 @@ describe('demo controller', () => {
 
   test('refuses devices that are not installed, and expired commands', () => {
     const d = new DemoController('growth');
-    expect(d.command(cmd('fan_exhaust', 'ON')).reason).toBe('NOT_INSTALLED');
+    expect(d.command(cmd('servo_main', 'ON')).reason).toBe('NOT_INSTALLED');
+    expect(d.meta.actuators.find(a => a.id === 'fan_exhaust')?.installed).toBe(true);   // fitted 18 Dec 2026
     const old = { ...cmd('lights', 'ON'), ts: new Date(Date.now() - 120_000).toISOString() };
     expect(d.command(old).status).toBe('EXPIRED');
   });
@@ -41,6 +42,41 @@ describe('demo controller', () => {
     expect(a.pump.on).toBe(true);
     d.command(cmd('irrigation', 'OFF', { duration_s: 60 }));
     expect(d.snapshot().actuators.pump.on).toBe(false);
+  });
+
+  test('the pressure washer turns the grow lights off and holds them off (18 Dec 2026)', () => {
+    const d = new DemoController('growth');
+    d.command(cmd('lights', 'ON'));
+    expect(d.snapshot().actuators.lights.on).toBe(true);
+    d.command(cmd('irrigation', 'ON', { circuit: 'drip', duration_s: 120 }));
+    const a = d.snapshot().actuators;
+    expect(a.pump.on).toBe(true);
+    expect(a.lights.on).toBe(false);
+    expect(a.lights.lockout).toBe('WASHER_RUNNING');
+    expect(d.command(cmd('lights', 'ON')).reason).toBe('WASHER_RUNNING');
+    d.command(cmd('irrigation', 'OFF', { duration_s: 60 }));
+    expect(d.snapshot().actuators.lights.lockout).toBeNull();
+  });
+
+  test('the exhaust fan follows temperature, and the washer keeps it off', () => {
+    const d = new DemoController('growth');
+    const g = d as unknown as { zone: Record<number, { temp: number }> };
+    for (const z of Object.values(g.zone)) z.temp = 36;
+    d.tick(30);
+    expect(d.snapshot().actuators.fan_exhaust.on).toBe(true);
+    d.command(cmd('irrigation', 'ON', { circuit: 'drip', duration_s: 120 }));
+    expect(d.snapshot().actuators.fan_exhaust.on).toBe(false);
+    expect(d.snapshot().actuators.fan_exhaust.lockout).toBe('WASHER_RUNNING');
+  });
+
+  test('servos are not installed: irrigation runs without them', () => {
+    const d = new DemoController('growth');
+    d.command(cmd('irrigation', 'ON', { circuit: 'drip', duration_s: 120 }));
+    const a = d.snapshot().actuators;
+    expect(a.pump.on).toBe(true);
+    expect(a.servo_main.on).toBe(false);
+    expect(a.servo_main.lockout).toBe('NOT_INSTALLED');
+    expect(d.command(cmd('servo_diverter', 'ON')).reason).toBe('NOT_INSTALLED');
   });
 
   test('a dose runs to the target and is recorded; stopping aborts it', () => {

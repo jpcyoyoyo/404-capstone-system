@@ -9,7 +9,7 @@ import { useCommand } from '../components/useCommand';
 import { CommandBadge, Sending } from '../components/CommandStatus';
 import { ACTUATOR_ICON } from '../components/display';
 import { fmtTime, untilText } from '../components/format';
-import { LOCK_PILL, plainDetail, reasonText } from '../contract/codes';
+import { LOCK_PAUSE, LOCK_PILL, plainDetail, reasonText } from '../contract/codes';
 import type { ActuatorDef, ActuatorState, Circuit } from '../contract/types';
 
 const DURATIONS = [1, 3, 5, 10, 15, 30];
@@ -140,7 +140,7 @@ const Controls: React.FC = () => {
           </div>
           <div style={{ fontSize: 11, color: 'var(--sg-muted)', marginTop: 8, lineHeight: 1.5 }}>
             The controller runs everything on its own. A manual command holds a device for the time you pick (at most {maxMin} min), then it returns to automatic.
-            Safety interlocks (low water, float switch) always win.
+            Safety interlocks (low water, float switch, pressure washer running) always win.
           </div>
         </div>
 
@@ -184,7 +184,7 @@ const Controls: React.FC = () => {
                   return (
                     <div key={id} className="sg-row-between" style={{ padding: '6px 0', borderTop: '1px solid var(--sg-border)' }}>
                       <span style={{ fontSize: 12, color: 'var(--sg-text)' }}>{def.name}{def.manual_only ? ' (by hand)' : ''}</span>
-                      <span className={`sg-pill ${st?.lockout && def.installed ? 'sg-pill-crit' : st?.on ? 'sg-pill-ok' : 'sg-pill-idle'}`} style={{ fontSize: 9 }}>{!def.installed ? 'N/A' : st?.lockout ? (LOCK_PILL[st.lockout] ?? 'LOCKED') : st?.on ? 'ON' : 'OFF'}</span>
+                      <span className={`sg-pill ${st?.lockout && def.installed ? (LOCK_PAUSE.has(st.lockout) ? 'sg-pill-warn' : 'sg-pill-crit') : st?.on ? 'sg-pill-ok' : 'sg-pill-idle'}`} style={{ fontSize: 9 }}>{!def.installed ? 'N/A' : st?.lockout ? (LOCK_PILL[st.lockout] ?? 'LOCKED') : st?.on ? 'ON' : 'OFF'}</span>
                     </div>
                   );
                 })}

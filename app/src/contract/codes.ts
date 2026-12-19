@@ -32,6 +32,7 @@ export const REASON_TEXT: Record<string, string> = {
   NO_DOSER: 'The dosing pump is not available on this controller.',
   MANUAL_ONLY: 'This valve is turned by hand.',
   DEBUG_MODE: 'Debug mode is on, so the control service is stopped for testing. End it on the Pi with: sudo ghctl debug off.',
+  WASHER_RUNNING: 'The pressure washer is running, and the grow lights and the exhaust fan stay off until it stops. They come back on automatic after watering.',
 };
 
 /** Debug mode banner — same words as BANNER in controller/greenhouse/debugmode.py. */
@@ -45,10 +46,14 @@ export const LOCK_SHORT: Record<string, string> = {
   NOT_INSTALLED: 'Not installed',
   DOSING: 'Dosing',
   MANUAL_ONLY: 'Turned by hand',
+  WASHER_RUNNING: 'Off while the pressure washer runs',
 };
 export const LOCK_PILL: Record<string, string> = {
-  LOW_WATER: 'LOW WATER', FLOAT_SWITCH_FAULT: 'FLOAT FAULT', NOT_INSTALLED: 'N/A', DOSING: 'DOSING',
+  LOW_WATER: 'LOW WATER', FLOAT_SWITCH_FAULT: 'FLOAT FAULT', NOT_INSTALLED: 'N/A', DOSING: 'DOSING', WASHER_RUNNING: 'PAUSED',
 };
+
+/** Lockouts that are a normal pause, not a fault: shown amber, not red. */
+export const LOCK_PAUSE = new Set(['WASHER_RUNNING']);
 
 export function reasonText(code: string | null | undefined, fallback?: string | null): string {
   if (!code) return fallback ?? '';
@@ -99,6 +104,7 @@ const CODE_WORDS: Record<string, string> = {
   FERTIGATION_GATED_SOIL: 'fertilizer held back (soil already wet)', FERTIGATION_GATED_EC: 'fertilizer held back (EC already high)',
   MANUAL_OVERRIDE: 'manual command', ESTOP: 'emergency stop', EXPIRED: 'command arrived too late',
   CONTROLLER_TIMEOUT: 'control service did not answer', ACTUATOR_FAULT: 'output failed', DEBUG_MODE: 'debug mode on',
+  WASHER_RUNNING: 'off while the pressure washer runs',
 };
 
 /** Activity-log text with any leftover machine codes turned into words. Lines written before

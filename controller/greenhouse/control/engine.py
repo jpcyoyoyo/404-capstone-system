@@ -32,6 +32,9 @@ from .types import (RULE_CONTENTION, RULE_SAFETY, RULE_THRESHOLD, AlertSignal, B
 
 PARAM_TYPES = ["soil_moisture", "temperature", "humidity", "light", "co2", "ph", "ec", "water_level"]
 IRRIGATION_ACTS = ("pump", "servo_main", "valve_fog", "valve_drip", "valve_sprinkler")
+# Switched off and held off while the pressure washer runs (18 Dec 2026): the washer has the AC
+# power to itself. Lockout code WASHER_RUNNING; they return to automatic control when it stops.
+WASHER_EXCLUSIVE = ("lights", "fan_exhaust")
 
 
 @dataclass
@@ -157,7 +160,22 @@ class ControlEngine:
                 out["pump"] = "LOW_WATER"
         if self.dosing:
             out["doser"] = "DOSING"
+        self._washer_locks(out, self._pump_on())
         return out
+
+    def _pump_on(self) -> bool:
+        pump = self.state.get("pump")
+        return bool(pump and pump.on)
+
+    def _washer_locks(self, lock: dict[str, str], washer_on: bool) -> None:
+        """Add (or clear) WASHER_RUNNING on the lights and the exhaust fan. A stronger lock stays."""
+        for aid in WASHER_EXCLUSIVE:
+            if aid not in self.state:
+                continue
+            if washer_on and aid not in lock:
+                lock[aid] = "WASHER_RUNNING"
+            elif not washer_on and lock.get(aid) == "WASHER_RUNNING":
+                del lock[aid]
 
     # ── stock bottle ─────────────────────────────────────────────────────
     def stock_solution_g(self, eff: dict[str, Reading]) -> float | None:
@@ -330,13 +348,20 @@ class ControlEngine:
 
         # Ventilation
         fan = self.state.get("fan_exhaust")
-        if fan is not None and "fan_exhaust" not in lock:
+        if fan is not None and lock.get("fan_exhaust") in (None, "WASHER_RUNNING"):
             reqs.extend(climate_requests(params, self.bands, fan.on))
 
         # Lighting
         lights = self.state.get("lights")
-        if lights is not None and "lights" not in lock and "light" in params and "light" in self.bands:
+        if (lights is not None and lock.get("lights") in (None, "WASHER_RUNNING") and "light" in params
+                and "light" in self.bands):
             reqs.append(lighting_request(params["light"], self.bands["light"], self._in_photoperiod(now), lights.on))
+
+        # Pressure washer running → lights and exhaust fan off (safety rule, so it wins over the
+        # thresholds and over an operator's ON; the losing request is logged as held back).
+        for aid in WASHER_EXCLUSIVE:
+            if lock.get(aid) == "WASHER_RUNNING":
+                reqs.append(Request(aid, False, RULE_SAFETY, "pressure_washer", M.WASHER_REASON))
 
         # Operator overrides on single actuators (fan, lights, diverter …) — contention level
         for aid, st in self.state.items():
@@ -422,6 +447,13 @@ class ControlEngine:
                 pump_blocked = True
                 res.deferred.append(Deferred("pump", True, why or "", retry))
 
+        # The tick the pressure washer starts in: the lights and the exhaust fan go off first, in the
+        # same cycle (timers bypassed), and stay off for as long as it runs.
+        if self._washer_will_run(now, targets, pump_blocked):
+            for aid in WASHER_EXCLUSIVE:
+                if aid in self.state and self.reg.actuator(aid).installed and targets.get(aid, (self.state[aid].on,))[0]:
+                    targets[aid] = (False, M.WASHER_REASON, "safety", True, None)
+
         offs, ons = [], []
         for aid, (on, reason, source, bypass, cmd) in targets.items():
             st = self.state[aid]
@@ -445,6 +477,20 @@ class ControlEngine:
             res.changes.append(c)
             if c.actuator == "pump":
                 self._irr_by_auto = c.on and c.source == "auto"
+        self._washer_locks(res.lockouts, self._pump_on())
+
+    def _washer_will_run(self, now: datetime, targets: dict, pump_blocked: bool) -> bool:
+        """Will the pressure washer be running at the end of this cycle?"""
+        st = self.state.get("pump")
+        if st is None or not self.reg.actuator("pump").installed:
+            return False
+        tgt = targets.get("pump")
+        if tgt is None or tgt[0] == st.on:
+            return st.on
+        if tgt[0]:
+            return not pump_blocked
+        ok, _, _ = G.check(self.reg.actuator("pump"), st, False, now, tgt[3])
+        return not ok           # an OFF that has to wait (minimum on time) keeps it running
 
     # ── operator commands ────────────────────────────────────────────────
     def command(self, cmd: CommandIn, now: datetime) -> CommandResult:
@@ -471,6 +517,8 @@ class ControlEngine:
         lock = self.lockouts(eff, params)
         if not adef.virtual and lock.get(aid) == "NOT_INSTALLED":
             return CommandResult("REJECTED", "NOT_INSTALLED", M.refusal(adef.name, cmd.action, "NOT_INSTALLED"))
+        if cmd.action == "ON" and lock.get(aid) == "WASHER_RUNNING":
+            return CommandResult("REJECTED", "WASHER_RUNNING", M.refusal(adef.name, "ON", "WASHER_RUNNING"))
 
         if cmd.action == "AUTO":
             if aid == "irrigation":

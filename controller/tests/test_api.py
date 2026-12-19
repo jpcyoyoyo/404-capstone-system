@@ -96,7 +96,9 @@ def test_live_snapshot(rig):
     assert soil["quality"] == "VALID" and 0 < soil["value"] < 100
     assert live["zones"]["soil_moisture"]["value"] is not None
     assert "irrigation" in live["actuators"]
-    assert live["actuators"]["fan_exhaust"]["lockout"] == "NOT_INSTALLED"
+    assert live["actuators"]["servo_main"]["lockout"] == "NOT_INSTALLED"
+    # fitted 18 Dec 2026: no longer NOT_INSTALLED (paused only while the simulated washer runs)
+    assert live["actuators"]["fan_exhaust"]["lockout"] in (None, "WASHER_RUNNING")
 
 
 def test_command_round_trip_and_idempotency(rig):

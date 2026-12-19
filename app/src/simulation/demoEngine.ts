@@ -53,6 +53,8 @@ const MAX_MANUAL_S = REGISTRY_META.control.manual_override_max_s;
 const RESERVOIR_MIN = 15;
 /** [min on, min off] in seconds, from contract/registry.yaml. */
 const MIN_ON_OFF_S: Record<string, [number, number]> = { pump: [30, 120], fan_exhaust: [60, 60], lights: [300, 300] };
+const WASHER_EXCLUSIVE = ['lights', 'fan_exhaust'];
+const WASHER_REASON = 'pressure washer running — kept off until watering ends';
 const DEMO_USER = 'demo@greenhouse.local';
 const BUILTIN_PRESET = 'petchay';
 
@@ -245,7 +247,7 @@ export class DemoController {
 
   private setAct(id: string, on: boolean, reason: string, source: string, now: number) {
     const a = this.acts[id];
-    if (!a || a.on === on) return;
+    if (!a || !a.installed || a.on === on) return;   // a device not installed is never switched
     a.on = on; a.since = iso(now); a.reason = reason; a.ts = iso(now);
     this.event(id, on ? 'ON' : 'OFF', reason, source, null);
   }
@@ -278,9 +280,38 @@ export class DemoController {
     this.applyIrrigation(want, this.irr.circuit ?? this.stageCircuit(), reason, irr.mode === 'AUTO' ? 'auto' : 'manual', now);
     irr.stage_circuit = this.stageCircuit();
 
+    // Pressure washer running → grow lights and exhaust fan off and held off (as WASHER_EXCLUSIVE in
+    // controller/greenhouse/control/engine.py, 18 Dec 2026).
+    const washer = !!this.acts.pump?.on;
+    for (const id of WASHER_EXCLUSIVE) {
+      const x = this.acts[id];
+      if (!x?.installed) continue;
+      if (washer) this.setAct(id, false, WASHER_REASON, 'safety', now);
+      x.lockout = washer ? 'WASHER_RUNNING' : x.lockout === 'WASHER_RUNNING' ? null : x.lockout;
+    }
+
+    // Exhaust fan (installed 18 Dec 2026): as climate_requests in controller/greenhouse/control/rules.py —
+    // above max → on, held on until below max − deadband, below min → off; temperature decides first,
+    // then humidity, then CO₂.
+    const fan = this.acts.fan_exhaust;
+    if (fan?.installed && fan.mode === 'AUTO' && !washer) {
+      let want: boolean | null = null, why = 'temperature, humidity and CO₂ in range';
+      const unit: Record<string, string> = { temperature: '°C', humidity: '%', co2: ' ppm' };
+      for (const p of ['temperature', 'humidity', 'co2']) {
+        const v = this.meanOf(p), fb = this.band(p);
+        if (v === null || !fb) continue;
+        const name = p === 'co2' ? 'CO₂' : p;
+        if (v > fb.max) { want = true; why = `${name} ${v.toFixed(p === 'co2' ? 0 : 1)}${unit[p]} above max ${fb.max}${unit[p]}`; }
+        else if (fan.on && v > fb.max - fb.deadband) { want = true; why = `${name} not yet below ${fb.max - fb.deadband}${unit[p]}`; }
+        else if (v < fb.min) { want = false; why = `${name} ${v.toFixed(p === 'co2' ? 0 : 1)}${unit[p]} below min ${fb.min}${unit[p]}`; }
+        if (want !== null) break;
+      }
+      this.setAct('fan_exhaust', !!want, why, 'auto', now);
+    }
+
     // Grow lights: photoperiod and dim.
     const lights = this.acts.lights;
-    if (lights && lights.mode === 'AUTO') {
+    if (lights && lights.mode === 'AUTO' && !washer) {
       const h = hourOf(now);
       const pp = this.meta.control.photoperiod;
       const [sh, sm] = (pp?.start ?? '06:00').split(':').map(Number);
@@ -295,7 +326,7 @@ export class DemoController {
     // The dosing pump follows the dose.
     this.setAct('doser', !!this.dose, this.dose ? `dosing ${this.dose.target} g (${Math.round(toSolution(this.dose.target))} g solution)` : 'dose finished', this.dose?.source ?? 'auto', now);
     for (const id of ['pump', 'valve_fog', 'valve_drip', 'valve_sprinkler', 'servo_main']) {
-      if (this.acts[id]) this.acts[id].lockout = low ? 'LOW_WATER' : null;
+      if (this.acts[id]?.installed) this.acts[id].lockout = low ? 'LOW_WATER' : null;
     }
   }
 
@@ -417,6 +448,7 @@ export class DemoController {
       return done('SIMULATED', null, 'Dose stopped (simulated).');
     }
     if (on && def.water && this.levelPct < RESERVOIR_MIN) return done('REJECTED', 'LOW_WATER', 'Reservoir water is too low.');
+    if (on && a.lockout === 'WASHER_RUNNING') return done('REJECTED', 'WASHER_RUNNING', `${def.name}: not switched on — the pressure washer is running. It comes back on automatic after watering.`);
     // Minimum on/off times, as the controller's guard (registry min_on_s / min_off_s).
     const minS = MIN_ON_OFF_S[def.id];
     if (minS && a.since && a.on !== on) {
@@ -430,6 +462,7 @@ export class DemoController {
     if (def.id === 'irrigation') {
       this.irr.byAuto = false;
       this.applyIrrigation(on, c.circuit ?? this.stageCircuit(), on ? `manual ${c.circuit ?? this.stageCircuit()}` : 'manual off', 'manual', now);
+      this.control(now);   // lights off at once when the washer starts
     } else {
       this.setAct(def.id, on, on ? 'manual on' : 'manual off', 'manual', now);
     }

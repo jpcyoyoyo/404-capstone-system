@@ -29,7 +29,7 @@ def advance(engine, feed, start, seconds, step=30, **vals):
 def test_irrigation_hysteresis(engine, feed):
     feed.all(T0, soil_moisture=55)             # below setpoint − deadband (62.5)
     res = engine.tick(T0)
-    assert on(engine, "pump") and on(engine, "valve_drip") and on(engine, "servo_main")
+    assert on(engine, "pump") and on(engine, "valve_drip") and on(engine, "servo_main")   # all installed here
     assert not on(engine, "valve_fog") and not on(engine, "valve_sprinkler")
     # valves open before the pump starts
     order = [c.actuator for c in res.changes if c.on]
@@ -267,22 +267,99 @@ def test_lights_follow_photoperiod(engine, feed):
 
 def test_not_installed_actuator_rejected(raw_registry):
     from .conftest import make_registry
-    reg = make_registry(raw_registry, install_all=False)   # exhaust fan not installed in the registry
+    reg = make_registry(raw_registry, install_all=False)   # servo ball valves not installed in the registry
     e = ControlEngine(reg, T0)
-    r = e.command(CommandIn("c", "fan_exhaust", "ON", T0, "admin"), T0)
+    r = e.command(CommandIn("c", "servo_main", "ON", T0, "admin"), T0)
     assert r.status == "REJECTED" and r.reason == "NOT_INSTALLED"
 
 
 def test_emergency_stop(engine, feed):
-    feed.all(T0, soil_moisture=40, temperature=33)
+    feed.all(T0, soil_moisture=40)
     engine.tick(T0)
-    assert on(engine, "pump") and on(engine, "fan_exhaust")
+    assert on(engine, "pump") and on(engine, "valve_drip")
     changes = engine.estop(T0 + timedelta(seconds=2), "admin")
-    assert {c.actuator for c in changes} >= {"pump", "fan_exhaust"}
+    assert {c.actuator for c in changes} >= {"pump", "valve_drip"}
     assert changes[0].actuator == "pump"
     feed.all(T0 + timedelta(seconds=60), soil_moisture=40, temperature=33)
     engine.tick(T0 + timedelta(seconds=60))
     assert not on(engine, "pump") and not on(engine, "fan_exhaust")
+
+
+# ── 18 Dec 2026: the pressure washer has the AC power to itself ────────────
+def test_washer_start_turns_lights_and_fan_off_first(engine, feed):
+    feed.all(T0, temperature=33, light=5000)       # fan and lights wanted on, soil fine
+    engine.tick(T0)
+    assert on(engine, "fan_exhaust") and on(engine, "lights")
+    t = T0 + timedelta(seconds=30)                  # lights only 30 s on: their 5 min minimum is bypassed
+    feed.all(t, temperature=33, light=5000, soil_moisture=40)
+    res = engine.tick(t)
+    assert on(engine, "pump") and not on(engine, "lights") and not on(engine, "fan_exhaust")
+    order = [(c.actuator, c.on) for c in res.changes]
+    assert order.index(("lights", False)) < order.index(("pump", True))
+    assert order.index(("fan_exhaust", False)) < order.index(("pump", True))
+    assert res.lockouts["lights"] == "WASHER_RUNNING" and res.lockouts["fan_exhaust"] == "WASHER_RUNNING"
+    off = next(c for c in res.changes if c.actuator == "lights")
+    assert off.source == "safety" and "pressure washer" in off.reason
+
+
+def test_washer_holds_lights_and_fan_off_and_logs_why(engine, feed):
+    feed.all(T0, soil_moisture=40)
+    engine.tick(T0)
+    assert on(engine, "pump")
+    t = T0 + timedelta(seconds=30)
+    feed.all(t, soil_moisture=40, temperature=33, light=5000)
+    res = engine.tick(t)
+    assert not on(engine, "fan_exhaust") and not on(engine, "lights")
+    held = {s.actuator: s for s in res.suppressed if s.by_source == "pressure_washer"}
+    assert held["fan_exhaust"].source == "temperature" and held["lights"].source == "light"
+    # an operator's ON is refused while it runs; OFF and AUTO still work
+    r = engine.command(CommandIn("w-on", "lights", "ON", t, "admin"), t)
+    assert r.status == "REJECTED" and r.reason == "WASHER_RUNNING"
+    assert "pressure washer is running" in r.message
+    assert engine.command(CommandIn("w-off", "fan_exhaust", "OFF", t, "admin"), t).status == "ACCEPTED"
+
+
+def test_lights_and_fan_return_after_washer_stops(engine, feed):
+    feed.all(T0, soil_moisture=40, temperature=33, light=5000)
+    engine.tick(T0)
+    assert on(engine, "pump") and not on(engine, "fan_exhaust") and not on(engine, "lights")
+    t = T0 + timedelta(seconds=60)
+    feed.all(t, soil_moisture=74, temperature=33, light=5000)     # watered enough → washer off
+    res = engine.tick(t)
+    assert not on(engine, "pump") and "lights" not in res.lockouts and "fan_exhaust" not in res.lockouts
+    t += timedelta(seconds=30)
+    feed.all(t, soil_moisture=74, temperature=33, light=5000)
+    engine.tick(t)
+    assert on(engine, "fan_exhaust") and on(engine, "lights")    # back on automatic control
+
+
+def test_washer_waiting_to_start_leaves_lights_on(engine, feed):
+    # pump blocked by its daily cap: it never starts, so the lights must not be held off all day
+    engine.state["pump"].run_day, engine.state["pump"].run_today_s = T0.date(), 99999
+    feed.all(T0, soil_moisture=40, light=5000)
+    res = engine.tick(T0)
+    assert not on(engine, "pump") and on(engine, "lights")
+    assert any(d.actuator == "pump" and d.retry_s == 0 for d in res.deferred)
+
+
+def test_servos_not_installed_irrigation_still_runs(raw_registry):
+    from greenhouse.registry import parse_registry
+    reg = parse_registry(raw_registry)              # the registry as it is: servos installed: false
+    assert not reg.actuator("servo_main").installed and not reg.actuator("servo_diverter").installed
+    e = ControlEngine(reg, T0 - timedelta(hours=1))
+    e.set_stage("growth")
+    e.boot(T0 - timedelta(hours=1))
+    for sd in reg.sensors:
+        if sd.installed:
+            val = {"soil_moisture": 40.0, "float_switch": 1.0, "water_level": 80.0}.get(sd.type, 25.0)
+            from greenhouse.control.types import Reading
+            e.update_reading(Reading(sd.id, sd.type, sd.zone, val, "VALID", T0))
+    res = e.tick(T0)
+    acts = {c.actuator for c in res.changes if c.on}
+    assert "pump" in acts and "valve_drip" in acts and "servo_main" not in acts
+    assert res.lockouts["servo_main"] == "NOT_INSTALLED"
+    r = e.command(CommandIn("s", "servo_diverter", "ON", T0, "admin"), T0)
+    assert r.status == "REJECTED" and r.reason == "NOT_INSTALLED"
 
 
 def test_doser_off_requests_dose_stop(engine, feed):

@@ -178,6 +178,7 @@ const Schedules: React.FC = () => {
             ['Control cycle', `every ${c.cycle_s} s, using the median of valid sensors per zone`],
             ['Grow-light window', c.photoperiod ? `${c.photoperiod.start}–${c.photoperiod.end}` : '—'],
             ['Low-water lockout', 'pump and valves off below 15% reservoir level'],
+            ['Pressure washer running', 'grow lights and exhaust fan off until it stops'],
             ['Float switch', 'independent low-water cut-out; disagreement with the level sensor locks the pump'],
             ['Pump limits', pump ? 'min 30 s on, 2 min off, max 15 min per run, 2 h per day' : '—'],
             ['Manual override', `up to ${Math.round(c.manual_override_max_s / 60)} min, then back to automatic`],
