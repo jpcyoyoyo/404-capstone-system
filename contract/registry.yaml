@@ -179,13 +179,20 @@ relay_board:
   inputs: { IN1: GPIO17, IN2: GPIO27, IN3: GPIO22, IN4: GPIO23, IN5: GPIO24, IN6: GPIO25, IN7: GPIO8, IN8: GPIO7 }
 
 actuators:
+  # The pressure washer has the AC power to itself (18 Dec 2026, John Paul): while it runs, the grow
+  # lights and the exhaust fan are switched off and held off (lockout WASHER_RUNNING). They come back
+  # under automatic control when it stops, after their own minimum off time.
   - { id: pump,            name: Pressure washer,      kind: relay, channel: IN1, group: irrigation, water: true, min_on_s: 30, min_off_s: 120, max_run_s: 900, daily_cap_s: 7200 }
   - { id: valve_fog,       name: Fogging valve,        kind: relay, channel: IN2, group: irrigation, water: true, circuit: fog }
   - { id: valve_drip,      name: Drip valve,           kind: relay, channel: IN3, group: irrigation, water: true, circuit: drip }
   - { id: valve_sprinkler, name: Sprinkler valve,      kind: relay, channel: IN4, group: irrigation, water: true, circuit: sprinkler }
-  - { id: servo_main,      name: Main ball valve,      kind: servo, pca9685_channel: 0, group: irrigation, water: true, open_pulse_us: 2000, closed_pulse_us: 1000 }
-  - { id: servo_diverter,  name: Diverter ball valve,  kind: servo, pca9685_channel: 1, group: irrigation, water: true, open_pulse_us: 2000, closed_pulse_us: 1000, manual_only: true }
-  - { id: fan_exhaust,     name: Exhaust fan,          kind: relay, channel: IN7, group: climate, min_on_s: 60, min_off_s: 60, installed: false }
+  # Servo ball valves: not installed for now (18 Dec 2026, John Paul). The PCA9685 is not wired yet,
+  # so the controller never opens the I2C servo driver and irrigation runs on the solenoid valves and
+  # the pressure washer alone. Set installed: true (and run pi-setup.sh) on the day both are fitted.
+  - { id: servo_main,      name: Main ball valve,      kind: servo, pca9685_channel: 0, group: irrigation, water: true, open_pulse_us: 2000, closed_pulse_us: 1000, installed: false }
+  - { id: servo_diverter,  name: Diverter ball valve,  kind: servo, pca9685_channel: 1, group: irrigation, water: true, open_pulse_us: 2000, closed_pulse_us: 1000, manual_only: true, installed: false }
+  # Exhaust fan installed 18 Dec 2026 (John Paul): 230 V fan through SSR #3, switched from relay IN7.
+  - { id: fan_exhaust,     name: Exhaust fan,          kind: relay, channel: IN7, group: climate, min_on_s: 60, min_off_s: 60 }
   # Grow lights: SSR #1 (AC side) switched through relay IN6's NO contact (design change 11 Dec 2026,
   # claude/Design_Change_Isolated_Load_Ground.md: the Pi's ground and the 12 V load ground are kept
   # apart, so no Pi GPIO drives the SSR directly). Was kind: ssr on GPIO16 until 14 Dec 2026. Pull
